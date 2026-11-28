@@ -3,7 +3,7 @@
         "Id": "windows-like-minimize",
         "Name": "Windows-like Minimize",
         "Description": "Meta+Down restores a maximized window first, then minimizes it (like Windows).",
-        "Version": "1.0",
+        "Version": "1.1",
         "License": "MIT",
         "EnabledByDefault": false,
         "Authors": [
