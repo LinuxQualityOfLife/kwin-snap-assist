@@ -104,8 +104,23 @@ Item {
                 if (freeSide === "left") KWin.Workspace.slotWindowQuickTileLeft();
                 else KWin.Workspace.slotWindowQuickTileRight();
             }
+            stopIfTiled();     // quick tile is usually applied right away
         } catch (e) {
             console.warn("SNAPASSIST choose error", e);
+        }
+    }
+
+    function hasTargetTile(w) {
+        return w && w.tile && w.output === chosenOutput && near(w.tile.absoluteGeometry, chosenRect);
+    }
+
+    // Once KWin has given the window the intended tile, the snap worked: stop the
+    // safety net. The client may still be resizing (slow Wayland redraw), and any
+    // later tiling command by the user must win over our check.
+    function stopIfTiled() {
+        if (chosen && hasTargetTile(chosen)) {
+            chosen = null;
+            verifyTimer.stop();
         }
     }
 
@@ -123,13 +138,16 @@ Item {
         try {
             if (w.output !== chosenOutput) KWin.Workspace.sendClientToScreen(w, chosenOutput);
             const r = chosenRect;
-            // Both the window and the tile KWin tracks for it must match the target half.
-            const tileOk = w.tile && near(w.tile.absoluteGeometry, r);
-            if (!tileOk || !near(w.frameGeometry, r)) {
+            // Only reached if the intended tile was never assigned (activation failed,
+            // or quick tile sent the window elsewhere). A matching tile is trusted even
+            // if the frame hasn't caught up yet.
+            if (!hasTargetTile(w)) {
                 // Drop the wrong tile so KWin doesn't keep acting on it, then place directly.
                 if (w.tile) w.tile = null;
-                if (w.maximizeMode !== undefined && w.maximizeMode !== 0) w.setMaximize(false, false);
-                w.frameGeometry = r;
+                if (!near(w.frameGeometry, r)) {
+                    if (w.maximizeMode !== undefined && w.maximizeMode !== 0) w.setMaximize(false, false);
+                    w.frameGeometry = r;
+                }
             }
             // No activeWindow change here: the user may already have moved on.
         } catch (e) {
@@ -141,6 +159,14 @@ Item {
     Timer { id: checkTimer; interval: 250; onTriggered: root.check() }
     Timer { id: openGuard; interval: 400 }
     Timer { id: focusTimer; interval: 150; onTriggered: overlay.focusOverlay() }
+    // Watch the picked window until the snap is confirmed or the user takes over.
+    Connections {
+        target: root.chosen
+        ignoreUnknownSignals: true
+        function onTileChanged() { root.stopIfTiled(); }
+        function onInteractiveMoveResizeStarted() { root.chosen = null; verifyTimer.stop(); }
+    }
+
     Timer { id: verifyTimer; interval: 350; onTriggered: root.verifyChoice() }
     Timer { id: suppressTimer; interval: 800; onTriggered: root.suppress = false }
 
