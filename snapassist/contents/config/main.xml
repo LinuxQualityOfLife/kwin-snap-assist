@@ -9,5 +9,9 @@
     <entry name="AllScreens" type="bool">
       <default>false</default>
     </entry>
+    <!-- Comma-separated screens (connector or model name) where the picker doesn't open. -->
+    <entry name="DisabledScreens" type="String">
+      <default></default>
+    </entry>
   </group>
 </kcfg>

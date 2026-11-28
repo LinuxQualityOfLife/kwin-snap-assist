@@ -85,6 +85,18 @@ Item {
         return pickable(w) && w.output === snapped.output;
     }
 
+    // Setting: screens where the picker doesn't open (connector or model name,
+    // comma-separated, case-insensitive). Snapping itself is left to KWin as usual.
+    function pickerDisabledOn(output) {
+        if (!output) return false;
+        let list = "";
+        try { list = String(KWin.readConfig("DisabledScreens", "")); } catch (e) { return false; }
+        const names = [output.name, output.model, (output.manufacturer + " " + output.model)]
+            .filter(n => n).map(n => String(n).trim().toLowerCase());
+        return list.split(",").map(n => n.trim().toLowerCase()).filter(n => n)
+                   .some(n => names.indexOf(n) >= 0);
+    }
+
     // Setting from System Settings -> KWin Scripts -> Snap Assist (configure).
     // Read on every use, so a change applies without restarting the script.
     function allScreens() {
@@ -153,6 +165,7 @@ Item {
         if (w.move || w.resize) return;          // still dragging
         const z = zoneOf(w);
         if (z === "") return;
+        if (pickerDisabledOn(w.output)) return;   // switched off for this screen
         snapped = w;
         anchorZone = z;
         offerNext();

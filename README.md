@@ -21,7 +21,9 @@ By default only windows on the same monitor and virtual desktop are shown, minim
 
 **Settings:** under **System Settings → Window Management → KWin Scripts**, click the configure button next to
 *Snap Assist*. **From all screens** also offers windows from your other monitors (labelled with the screen name);
-a picked window is moved to the monitor where you snapped. Changes apply right away.
+a picked window is moved to the monitor where you snapped. **No picker on screens** lists monitors where the picker
+shouldn't open (snapping itself still works there). Use connector names like `HDMI-A-1` (see `kscreen-doctor -o`)
+or the monitor's model name, separated by commas. Changes apply right away.
 
 ## Windows-like Minimize
 

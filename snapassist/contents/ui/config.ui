@@ -23,8 +23,34 @@
    <item row="1" column="1">
     <widget class="QLabel" name="labelHint">
      <property name="text">
-      <string>Off: only windows on the screen where you snapped.
-On: also windows from your other screens; a picked window is moved over.</string>
+      <string>Off: only windows on the screen where you snapped. On: also windows from your other screens; a picked window is moved over.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="enabled">
+      <bool>false</bool>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="0">
+    <widget class="QLabel" name="labelDisabled">
+     <property name="text">
+      <string>No picker on screens:</string>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="1">
+    <widget class="QLineEdit" name="kcfg_DisabledScreens">
+     <property name="placeholderText">
+      <string>e.g. HDMI-A-1, DP-2</string>
+     </property>
+    </widget>
+   </item>
+   <item row="3" column="1">
+    <widget class="QLabel" name="labelDisabledHint">
+     <property name="text">
+      <string>Snapping still works on these screens, but the window picker doesn't open there. Use the connector name (shown by "kscreen-doctor -o" in a terminal, e.g. HDMI-A-1) or the monitor's model name, separated by commas.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>

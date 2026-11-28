@@ -12,7 +12,7 @@ SCRIPTS=(snapassist windows-like-minimize)
 # Global shortcuts the scripts register themselves (component "kwin").
 SCRIPT_SHORTCUTS=("Snap Assist Close" "WindowsLikeMinimize")
 # Settings from System Settings -> KWin Scripts -> configure, stored in kwinrc [Script-<id>].
-SCRIPT_SETTINGS=("snapassist:AllScreens")
+SCRIPT_SETTINGS=("snapassist:AllScreens" "snapassist:DisabledScreens")
 
 # Shortcuts changed by --windows-shortcuts are recorded here, with their previous
 # value, so uninstall can restore exactly those (and only if still unchanged).
