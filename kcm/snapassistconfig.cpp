@@ -7,6 +7,8 @@
 //   AllScreens      bool    offer windows from all screens
 //   DisabledScreens string  comma-separated screen names where the picker doesn't open
 
+#include "disabledlist.h"
+
 #include <KCModule>
 #include <KConfigGroup>
 #include <KPluginFactory>
@@ -265,16 +267,14 @@ private:
 
     QStringList disabledScreens() const
     {
-        QStringList off;
+        // Rule (keep model names, drop shared entries, no duplicates): see disabledlist.h.
+        QList<ScreenRow> rows;
         auto *model = m_screens->items();
         for (int i = 0; i < model->rowCount(); ++i) {
-            if (model->item(i)->checkState() == Qt::Checked) continue;
-            // Keep what was saved (a model name keeps working on any port); only a screen
-            // that's newly switched off is written by its connector name.
-            const QStringList saved = model->item(i)->data(SavedRole).toStringList();
-            off << (saved.isEmpty() ? QStringList{model->item(i)->data(NameRole).toString()} : saved);
+            const QStandardItem *it = model->item(i);
+            rows.append({it->data(NameRole).toString(), it->data(SavedRole).toStringList(), it->checkState() == Qt::Checked});
         }
-        return off;
+        return disabledEntries(rows);
     }
 
     bool isDefault() const { return disabledScreens().isEmpty() && !m_allScreens->isChecked(); }
