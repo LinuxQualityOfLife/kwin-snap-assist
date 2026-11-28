@@ -27,8 +27,10 @@ By default only windows on the same monitor and virtual desktop are shown, minim
 - **Include windows from other screens:** also offer windows from your other monitors (labelled with the screen
   name). A picked window is moved to the monitor where you snapped.
 
-Changes apply right away. The settings page is a small C++ module that `install.sh` builds for you. Without the build
-tools, the scripts still work and the page falls back to a simpler form, where you type screen names instead of ticking them.
+The settings page is a small C++ module that `install.sh` builds for you, and changes there apply right away. Without
+the build tools, the scripts still work and the page falls back to a simpler form, where you type screen names instead
+of ticking them. KDE's simple form doesn't tell KWin about changes, so there they apply after the next login, or after
+running `./install.sh` again.
 
 ## Windows-like Minimize
 

@@ -143,6 +143,16 @@ build_kcm() {
         mkdir -p "$KCM_DIR" && install -m 644 "$b/kcm_snapassist.so" "$KCM_SO"
 }
 
+# Write a path into the installed metadata's X-KDE-ConfigModule. The path is escaped
+# for JSON (\ and ") and then for the sed replacement (\ & and the | delimiter), so a
+# home folder like "/home/a&b|c" can't corrupt the file.
+set_config_module() { # path metadata-file
+    local v="$1"
+    v="${v//\\/\\\\}"; v="${v//\"/\\\"}"            # JSON
+    v="$(printf '%s' "$v" | sed -e 's/[\\&|]/\\&/g')"   # sed replacement
+    sed -i "s|\"X-KDE-ConfigModule\": \"[^\"]*\"|\"X-KDE-ConfigModule\": \"$v\"|" "$2"
+}
+
 case "${1:-}" in
     --uninstall)
         # Keep going if a step fails, so everything else is still cleaned up;
@@ -245,11 +255,12 @@ done
 # Settings page: use the built module (screen dropdown) if possible, else the simple form.
 if build_kcm; then
     # Point the installed script at the module by absolute path (it lives outside Qt's plugin dirs).
-    sed -i "s|\"X-KDE-ConfigModule\": \"[^\"]*\"|\"X-KDE-ConfigModule\": \"$KCM_SO\"|" "$SCRIPTS_DATA/snapassist/metadata.json"
+    set_config_module "$KCM_SO" "$SCRIPTS_DATA/snapassist/metadata.json"
     echo "Settings page: full version (with screen dropdown)."
 else
     rm -f -- "$KCM_SO" 2>/dev/null; rmdir "$KCM_DIR" 2>/dev/null || true
-    echo "Settings page: simple version. For the screen dropdown, install cmake, a C++ compiler and the KDE"
+    echo "Settings page: simple version (changes there apply after the next login or ./install.sh run)."
+    echo "  For the screen dropdown, install cmake, a C++ compiler and the KDE"
     echo "  development packages, then run ./install.sh again:"
     echo "    Fedora: sudo dnf install cmake gcc-c++ extra-cmake-modules kf6-kcmutils-devel"
     echo "    Arch:   sudo pacman -S --needed cmake gcc extra-cmake-modules kcmutils"

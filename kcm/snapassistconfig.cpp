@@ -187,15 +187,26 @@ public:
 
         QSignalBlocker block(m_screens->items());
         m_screens->items()->clear();
-        QStringList shown;
+        QStringList matched; // saved entries that belong to a connected screen
         for (const QScreen *s : QGuiApplication::screens()) {
             if (s->name().isEmpty()) continue;   // nothing the script could match it by
-            addScreen(s->name(), screenLabel(s), !contains(disabled, s->name()));
-            shown << s->name();
+            // Same matching as the script: connector name, model, or "manufacturer model"
+            // (the simple form lets people type model names like "U2720Q").
+            const QStringList names{s->name(), s->model(), QStringLiteral("%1 %2").arg(s->manufacturer(), s->model()).trimmed()};
+            bool off = false;
+            for (const QString &entry : disabled) {
+                for (const QString &n : names) {
+                    if (!n.isEmpty() && entry.compare(n, Qt::CaseInsensitive) == 0) {
+                        off = true;
+                        matched << entry;
+                    }
+                }
+            }
+            addScreen(s->name(), screenLabel(s), !off);
         }
         // Keep screens that are switched off but not connected right now, so they can be re-enabled.
         for (const QString &n : disabled) {
-            if (!contains(shown, n)) {
+            if (!contains(matched, n)) {
                 addScreen(n, QStringLiteral("%1 (not connected)").arg(n), false);
             }
         }

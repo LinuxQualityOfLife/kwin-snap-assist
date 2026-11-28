@@ -29,7 +29,7 @@
      <item>
       <widget class="QToolButton" name="infoScreens">
        <property name="toolTip">
-        <string>Screens where the window picker doesn't open after snapping (snapping itself still works). Use connector names from "kscreen-doctor -o" or model names, separated by commas.</string>
+        <string>Screens where the window picker doesn't open after snapping (snapping itself still works). Use connector names from "kscreen-doctor -o" or model names, separated by commas. With this simple form, changes apply after the next login (or after running ./install.sh again).</string>
        </property>
        <property name="icon">
         <iconset theme="help-contextual"/>
@@ -63,7 +63,7 @@
      <item>
       <widget class="QToolButton" name="infoWindows">
        <property name="toolTip">
-        <string>Also offer windows from your other screens. A picked window is moved to the screen where you snapped.</string>
+        <string>Also offer windows from your other screens. A picked window is moved to the screen where you snapped. With this simple form, changes apply after the next login (or after running ./install.sh again).</string>
        </property>
        <property name="icon">
         <iconset theme="help-contextual"/>
