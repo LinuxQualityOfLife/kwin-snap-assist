@@ -8,7 +8,6 @@ import QtQuick
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import org.kde.kwin as KWinC   // not "KWin": that name is the script engine's global (readConfig etc.)
-import org.kde.plasma.components as PC3
 
 Item {
     id: root
@@ -399,29 +398,17 @@ Item {
                 border.width: 1
                 border.color: Qt.alpha(Kirigami.Theme.textColor, 0.15)
 
-            MouseArea {   // empty space in the picker (header area etc.) = cancel
+            // Clicking empty space in the picker closes it (like clicking outside, or Esc).
+            MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.AllButtons
                 onPressed: overlay.close()
-            }
-
-            Row {
-                id: header
-                z: 1
-                anchors.top: parent.top
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.topMargin: Kirigami.Units.gridUnit
-                // Close by clicking outside a preview or pressing Esc; no extra button needed.
-                PC3.Label {
-                    text: "Choose a window for this side"
-                }
             }
 
             Flickable {
                 id: flick
                 anchors.fill: parent
                 anchors.margins: Kirigami.Units.gridUnit
-                anchors.topMargin: header.height + Kirigami.Units.gridUnit * 2
                 contentWidth: width
                 contentHeight: Math.max(height, flow.implicitHeight)
                 clip: true
