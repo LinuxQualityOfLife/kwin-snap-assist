@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Paulzgi
+# SPDX-License-Identifier: MIT
 # Settings page for the Snap Assist KWin script (System Settings -> KWin Scripts -> configure).
 # Built and installed by ../install.sh; not needed for the script itself to work.
 cmake_minimum_required(VERSION 3.16)

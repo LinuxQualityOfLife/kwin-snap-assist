@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Paulzgi
+     SPDX-License-Identifier: MIT -->
 <!-- Fallback settings form, used when install.sh can't build the settings module in kcm/
      (which has a dropdown with every connected screen). -->
 <ui version="4.0">

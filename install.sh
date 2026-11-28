@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Paulzgi
+# SPDX-License-Identifier: MIT
 # Install / update / remove the KWin scripts in this repo (KDE Plasma 6).
 #
 #   ./install.sh                     install or update both scripts and enable them

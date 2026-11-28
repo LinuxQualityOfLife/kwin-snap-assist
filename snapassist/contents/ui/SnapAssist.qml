@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Paulzgi
+// SPDX-License-Identifier: MIT
 // Snap Assist for KWin (Plasma 6)
 // After a window is snapped to a half or a quarter, shows the other windows
 // in the next empty zone, until the screen is filled. Click one to snap it there. Click anywhere else or press Esc to cancel.

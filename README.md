@@ -93,4 +93,8 @@ You can also turn each script on or off under **System Settings → Window Manag
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
+
+The settings page module in `kcm/` links against Qt and KDE Frameworks (KCMUtils, KConfig, KCoreAddons), which are
+licensed under the LGPL. That's compatible with MIT. None of their code is included in this repository, and the module
+is built on your own machine by `install.sh`.

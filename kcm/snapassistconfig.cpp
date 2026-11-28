@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Paulzgi
+// SPDX-License-Identifier: MIT
 // Settings page for the Snap Assist KWin script.
 //
 // Shown by System Settings -> Window Management -> KWin Scripts -> Snap Assist (configure).

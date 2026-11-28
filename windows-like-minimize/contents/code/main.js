@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Paulzgi
+// SPDX-License-Identifier: MIT
 function isMaximized(w) {
     if (w.maximizeMode !== undefined) {
         return w.maximizeMode !== 0;
