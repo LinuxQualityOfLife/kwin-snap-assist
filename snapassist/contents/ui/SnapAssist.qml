@@ -70,20 +70,57 @@ Item {
         try { overlay.open(); } catch (e) { console.warn("SNAPASSIST open error", e); }
     }
 
+    // The half to fill, in global coordinates, on the snapped window's monitor.
+    function targetRect() {
+        const a = KWin.Workspace.clientArea(maximizeArea, snapped);
+        const half = Math.floor(a.width / 2);
+        return Qt.rect(freeSide === "left" ? a.x : a.x + a.width - half, a.y, half, a.height);
+    }
+
+    property var chosen: null
+    property var chosenOutput: null
+    property rect chosenRect: Qt.rect(0, 0, 0, 0)
+
     function choose(w) {
         overlay.close();
         suppress = true;
+        chosen = w;
+        chosenOutput = snapped.output;
+        chosenRect = targetRect();
         if (w.minimized) w.minimized = false;
+        // Bring the window to the snapped window's monitor first, so KWin's
+        // quick tile (which works on the window's current screen) tiles it there.
+        if (w.output !== chosenOutput) KWin.Workspace.sendToOutput(w, chosenOutput);
         KWin.Workspace.activeWindow = w;
-        if (freeSide === "left") KWin.Workspace.slotWindowQuickTileLeft();
-        else KWin.Workspace.slotWindowQuickTileRight();
+        if (KWin.Workspace.activeWindow === w) {
+            if (freeSide === "left") KWin.Workspace.slotWindowQuickTileLeft();
+            else KWin.Workspace.slotWindowQuickTileRight();
+        }
+        verifyTimer.restart();
         suppressTimer.restart();
+    }
+
+    // Safety net: if the window didn't end up in the right place (wrong monitor,
+    // activation failed, quick tile moved it to another screen), put it there directly.
+    function verifyChoice() {
+        const w = chosen;
+        chosen = null;
+        if (!w || w.deleted) return;
+        if (w.output !== chosenOutput) KWin.Workspace.sendToOutput(w, chosenOutput);
+        const g = w.frameGeometry, r = chosenRect;
+        if (Math.abs(g.x - r.x) > tolerance || Math.abs(g.y - r.y) > tolerance ||
+            Math.abs(g.width - r.width) > tolerance || Math.abs(g.height - r.height) > tolerance) {
+            if (w.maximizeMode !== undefined && w.maximizeMode !== 0) w.setMaximize(false, false);
+            w.frameGeometry = r;
+        }
+        KWin.Workspace.activeWindow = w;
     }
 
 
     Timer { id: checkTimer; interval: 250; onTriggered: root.check() }
     Timer { id: openGuard; interval: 400 }
     Timer { id: focusTimer; interval: 150; onTriggered: overlay.focusOverlay() }
+    Timer { id: verifyTimer; interval: 350; onTriggered: root.verifyChoice() }
     Timer { id: suppressTimer; interval: 800; onTriggered: root.suppress = false }
 
     // Watch the active window (the one being dragged / snapped with Meta+Arrow)
@@ -139,15 +176,31 @@ Item {
 
         property rect pickerRect: Qt.rect(0, 0, 0, 0)
 
+        property rect fullRect: Qt.rect(0, 0, 0, 0)
+
+        // Pin the overlay to the snapped window's monitor. Setting only x/y is not
+        // enough on Wayland: Qt may otherwise put a new window on a default screen.
+        function place() {
+            const f = fullRect;
+            const screens = Qt.application.screens;
+            for (let i = 0; i < screens.length; ++i) {
+                if (screens[i].virtualX === f.x && screens[i].virtualY === f.y) {
+                    if (screen !== screens[i]) screen = screens[i];
+                    break;
+                }
+            }
+            x = f.x; y = f.y; width = f.width; height = f.height;
+        }
+
         function open() {
-            const full = KWin.Workspace.clientArea(4 /* FullScreenArea */, root.snapped);
-            const a = KWin.Workspace.clientArea(root.maximizeArea, root.snapped);
-            const half = Math.floor(a.width / 2);
-            x = full.x; y = full.y; width = full.width; height = full.height;
-            pickerRect = Qt.rect((root.freeSide === "left" ? a.x : a.x + a.width - half) - full.x,
-                                 a.y - full.y, half, a.height);
+            fullRect = KWin.Workspace.clientArea(4 /* FullScreenArea */, root.snapped);
+            const t = root.targetRect();
+            pickerRect = Qt.rect(t.x - fullRect.x, t.y - fullRect.y, t.width, t.height);
+            place();
             openGuard.restart();
             show();
+            place();           // again after show, in case it was moved on mapping
+            placeTimer.restart();
             raise();
             requestActivate();
             content.forceActiveFocus();
@@ -159,6 +212,8 @@ Item {
             requestActivate();
             content.forceActiveFocus();
         }
+        Timer { id: placeTimer; interval: 100; onTriggered: if (overlay.visible && (overlay.x !== overlay.fullRect.x || overlay.y !== overlay.fullRect.y)) overlay.place() }
+
         function close() { if (visible) hide(); root.windowList = []; }
 
         onActiveChanged: if (!active && visible && !openGuard.running) close()
