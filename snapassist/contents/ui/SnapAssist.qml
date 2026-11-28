@@ -87,17 +87,31 @@ Item {
         chosen = w;
         chosenOutput = snapped.output;
         chosenRect = targetRect();
-        if (w.minimized) w.minimized = false;
-        // Bring the window to the snapped window's monitor first, so KWin's
-        // quick tile (which works on the window's current screen) tiles it there.
-        if (w.output !== chosenOutput) KWin.Workspace.sendToOutput(w, chosenOutput);
-        KWin.Workspace.activeWindow = w;
-        if (KWin.Workspace.activeWindow === w) {
-            if (freeSide === "left") KWin.Workspace.slotWindowQuickTileLeft();
-            else KWin.Workspace.slotWindowQuickTileRight();
-        }
+        // Start the timers first, so the picker is re-enabled even if a call below throws.
         verifyTimer.restart();
         suppressTimer.restart();
+        try {
+            if (w.minimized) w.minimized = false;
+            // Bring the window to the snapped window's monitor first, so KWin's
+            // quick tile (which works on the window's current screen) tiles it there.
+            if (w.output !== chosenOutput) KWin.Workspace.sendClientToScreen(w, chosenOutput);
+            // Clear any old tile: otherwise KWin combines it with the new half
+            // (e.g. a top-tiled window picked for the right half becomes top-right),
+            // or moves an already right-tiled window to the next monitor.
+            if (w.tile) w.tile = null;
+            KWin.Workspace.activeWindow = w;
+            if (KWin.Workspace.activeWindow === w) {
+                if (freeSide === "left") KWin.Workspace.slotWindowQuickTileLeft();
+                else KWin.Workspace.slotWindowQuickTileRight();
+            }
+        } catch (e) {
+            console.warn("SNAPASSIST choose error", e);
+        }
+    }
+
+    function near(a, b) {
+        return a && b && Math.abs(a.x - b.x) <= tolerance && Math.abs(a.y - b.y) <= tolerance &&
+               Math.abs(a.width - b.width) <= tolerance && Math.abs(a.height - b.height) <= tolerance;
     }
 
     // Safety net: if the window didn't end up in the right place (wrong monitor,
@@ -106,14 +120,21 @@ Item {
         const w = chosen;
         chosen = null;
         if (!w || w.deleted) return;
-        if (w.output !== chosenOutput) KWin.Workspace.sendToOutput(w, chosenOutput);
-        const g = w.frameGeometry, r = chosenRect;
-        if (Math.abs(g.x - r.x) > tolerance || Math.abs(g.y - r.y) > tolerance ||
-            Math.abs(g.width - r.width) > tolerance || Math.abs(g.height - r.height) > tolerance) {
-            if (w.maximizeMode !== undefined && w.maximizeMode !== 0) w.setMaximize(false, false);
-            w.frameGeometry = r;
+        try {
+            if (w.output !== chosenOutput) KWin.Workspace.sendClientToScreen(w, chosenOutput);
+            const r = chosenRect;
+            // Both the window and the tile KWin tracks for it must match the target half.
+            const tileOk = w.tile && near(w.tile.absoluteGeometry, r);
+            if (!tileOk || !near(w.frameGeometry, r)) {
+                // Drop the wrong tile so KWin doesn't keep acting on it, then place directly.
+                if (w.tile) w.tile = null;
+                if (w.maximizeMode !== undefined && w.maximizeMode !== 0) w.setMaximize(false, false);
+                w.frameGeometry = r;
+            }
+            // No activeWindow change here: the user may already have moved on.
+        } catch (e) {
+            console.warn("SNAPASSIST verify error", e);
         }
-        KWin.Workspace.activeWindow = w;
     }
 
 
