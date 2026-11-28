@@ -38,11 +38,16 @@ case "${1:-}" in
                 kpt --remove "$s" || failed+=("$s")
             fi
         done
-        reload_kwin || true
+        status=0
         if (( ${#failed[@]} )); then
-            echo "Could not remove: ${failed[*]} (disabled, but files remain in ~/.local/share/kwin/scripts/)." >&2
-            exit 1
+            echo "Could not remove: ${failed[*]} (disabled, but files remain in ${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/)." >&2
+            status=1
         fi
+        if ! reload_kwin; then
+            echo "Could not ask KWin to reload; the scripts may keep running until you log out and back in." >&2
+            status=1
+        fi
+        (( status == 0 )) || exit "$status"
         echo "Removed. You may want to restore Meta+Up/Down in System Settings -> Shortcuts -> KWin."
         exit 0
         ;;
