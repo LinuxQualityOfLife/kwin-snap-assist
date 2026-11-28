@@ -135,6 +135,7 @@ change_shortcut() { # action friendly new-keys [keycode]
 # script still works and System Settings shows the simple form from config.ui.
 build_kcm() {
     local b="$REPO/build/kcm"
+    rm -f "$b/build.log"   # don't point the fallback message at an old log
     command -v cmake >/dev/null && command -v c++ >/dev/null || return 1
     mkdir -p "$b" &&
         cmake -S "$REPO/kcm" -B "$b" -DCMAKE_BUILD_TYPE=Release >"$b/build.log" 2>&1 &&
