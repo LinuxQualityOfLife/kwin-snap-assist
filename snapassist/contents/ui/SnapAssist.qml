@@ -1,6 +1,6 @@
 // Snap Assist for KWin (Plasma 6)
-// After a window is snapped to the left/right half, shows the other windows
-// on the empty half. Click one to snap it there. Click anywhere else or press Esc to cancel.
+// After a window is snapped to a half or a quarter, shows the other windows
+// in the next empty zone, until the screen is filled. Click one to snap it there. Click anywhere else or press Esc to cancel.
 
 import QtQuick
 import QtQuick.Window
@@ -11,23 +11,57 @@ import org.kde.plasma.components as PC3
 Item {
     id: root
 
-    property var snapped: null        // the window the user just snapped
-    property string freeSide: ""      // "left" or "right": side to fill
+    property var snapped: null        // the window that started the layout
+    property string anchorZone: ""    // zone of that window ("left", "tl", ...)
+    property string target: ""        // zone the picker is filling right now
+    property rect targetRect: Qt.rect(0, 0, 0, 0)
     property bool suppress: false     // true while we snap the chosen window ourselves
+    property bool chainPending: false // after a pick, look for the next free zone
     property var windowList: []
 
     readonly property int maximizeArea: (KWin.Workspace.MaximizeArea !== undefined) ? KWin.Workspace.MaximizeArea : 2
     readonly property int tolerance: 40
 
-    function sideOf(w) {
-        if (!w || w.fullScreen) return "";
+    // The screen is split into four cells; halves cover two of them.
+    readonly property var zoneCells: ({
+        left: ["tl", "bl"], right: ["tr", "br"], top: ["tl", "tr"], bottom: ["bl", "br"],
+        tl: ["tl"], tr: ["tr"], bl: ["bl"], br: ["br"]
+    })
+    readonly property var oppositeHalf: ({ left: "right", right: "left", top: "bottom", bottom: "top" })
+    // For a quarter: fill the side neighbour first, then the one above/below, then the diagonal.
+    readonly property var quarterOrder: ({
+        tl: ["tr", "bl", "br"], tr: ["tl", "br", "bl"],
+        bl: ["br", "tl", "tr"], br: ["bl", "tr", "tl"]
+    })
+
+    function isQuarter(z) { return z.length === 2; }
+
+    function zoneRect(z, a) {
+        const hw = Math.floor(a.width / 2), hh = Math.floor(a.height / 2);
+        switch (z) {
+        case "left":   return Qt.rect(a.x, a.y, hw, a.height);
+        case "right":  return Qt.rect(a.x + a.width - hw, a.y, hw, a.height);
+        case "top":    return Qt.rect(a.x, a.y, a.width, hh);
+        case "bottom": return Qt.rect(a.x, a.y + a.height - hh, a.width, hh);
+        case "tl":     return Qt.rect(a.x, a.y, hw, hh);
+        case "tr":     return Qt.rect(a.x + a.width - hw, a.y, hw, hh);
+        case "bl":     return Qt.rect(a.x, a.y + a.height - hh, hw, hh);
+        case "br":     return Qt.rect(a.x + a.width - hw, a.y + a.height - hh, hw, hh);
+        }
+        return Qt.rect(0, 0, 0, 0);
+    }
+
+    // Which zone a window currently fills exactly, or "".
+    function zoneOf(w) {
+        if (!w || w.fullScreen || w.minimized) return "";
         const a = KWin.Workspace.clientArea(maximizeArea, w);
         const g = w.frameGeometry;
-        const halfW = a.width / 2;
-        if (Math.abs(g.width - halfW) > tolerance || Math.abs(g.height - a.height) > tolerance)
-            return "";
-        if (Math.abs(g.x - a.x) <= tolerance) return "left";
-        if (Math.abs((g.x + g.width) - (a.x + a.width)) <= tolerance) return "right";
+        for (const z in zoneCells) {
+            const r = zoneRect(z, a);
+            if (Math.abs(g.x - r.x) <= tolerance && Math.abs(g.y - r.y) <= tolerance &&
+                Math.abs(g.width - r.width) <= tolerance && Math.abs(g.height - r.height) <= tolerance)
+                return z;
+        }
         return "";
     }
 
@@ -39,19 +73,58 @@ Item {
         return false;
     }
 
+    function relevant(w) {
+        return w && w.normalWindow && !w.skipTaskbar && !w.skipSwitcher &&
+               w.caption !== "Snap Assist" && w.output === snapped.output && onCurrentDesktop(w);
+    }
+
+    // Cells already covered by snapped windows on this screen/desktop.
+    function occupiedCells() {
+        const occ = {};
+        for (const w of KWin.Workspace.stackingOrder) {
+            if (!relevant(w) && w !== snapped) continue;
+            const z = zoneOf(w);
+            if (z) for (const c of zoneCells[z]) occ[c] = true;
+        }
+        return occ;
+    }
+
+    // Next zone to offer, based on how the layout was started.
+    function nextTarget() {
+        const occ = occupiedCells();
+        const free = z => zoneCells[z].every(c => !occ[c]);
+        if (!isQuarter(anchorZone)) {
+            const opp = oppositeHalf[anchorZone];
+            if (free(opp)) return opp;
+            for (const c of zoneCells[opp]) if (!occ[c]) return c;   // other half partly used
+            return "";
+        }
+        for (const c of quarterOrder[anchorZone]) if (!occ[c]) return c;
+        return "";
+    }
+
+    // Windows to offer: everything on this screen that isn't already part of the layout.
     function candidates() {
         const list = [];
         const order = KWin.Workspace.stackingOrder;
         for (let i = order.length - 1; i >= 0; --i) {   // topmost first
             const w = order[i];
-            if (!w || w === snapped) continue;
-            if (!w.normalWindow || w.skipTaskbar || w.skipSwitcher) continue;
-            if (w.caption === "Snap Assist") continue;
-            if (w.output !== snapped.output) continue;
-            if (!onCurrentDesktop(w)) continue;
+            if (w === snapped || !relevant(w)) continue;
+            if (zoneOf(w) !== "") continue;
             list.push(w);
         }
         return list;
+    }
+
+    function offerNext() {
+        target = nextTarget();
+        if (target === "") return;
+        let c = [];
+        try { c = candidates(); } catch (e) { console.warn("SNAPASSIST candidates error", e); }
+        if (c.length === 0) return;
+        windowList = c;
+        targetRect = zoneRect(target, KWin.Workspace.clientArea(maximizeArea, snapped));
+        try { overlay.open(); } catch (e) { console.warn("SNAPASSIST open error", e); }
     }
 
     function check() {
@@ -59,15 +132,11 @@ Item {
         const w = KWin.Workspace.activeWindow;
         if (!w || !w.normalWindow) return;
         if (w.move || w.resize) return;          // still dragging
-        const side = sideOf(w);
-        if (side === "") return;
+        const z = zoneOf(w);
+        if (z === "") return;
         snapped = w;
-        freeSide = side === "left" ? "right" : "left";
-        let c = [];
-        try { c = candidates(); } catch (e) { console.warn("SNAPASSIST candidates error", e); }
-        if (c.length === 0) return;
-        windowList = c;
-        try { overlay.open(); } catch (e) { console.warn("SNAPASSIST open error", e); }
+        anchorZone = z;
+        offerNext();
     }
 
     function choose(w) {
@@ -75,16 +144,27 @@ Item {
         suppress = true;
         if (w.minimized) w.minimized = false;
         KWin.Workspace.activeWindow = w;
-        if (freeSide === "left") KWin.Workspace.slotWindowQuickTileLeft();
-        else KWin.Workspace.slotWindowQuickTileRight();
+        const slot = {
+            left: "slotWindowQuickTileLeft", right: "slotWindowQuickTileRight",
+            top: "slotWindowQuickTileTop", bottom: "slotWindowQuickTileBottom",
+            tl: "slotWindowQuickTileTopLeft", tr: "slotWindowQuickTileTopRight",
+            bl: "slotWindowQuickTileBottomLeft", br: "slotWindowQuickTileBottomRight"
+        }[target];
+        KWin.Workspace[slot]();
+        chainPending = true;
         suppressTimer.restart();
     }
-
 
     Timer { id: checkTimer; interval: 250; onTriggered: root.check() }
     Timer { id: openGuard; interval: 400 }
     Timer { id: focusTimer; interval: 150; onTriggered: overlay.focusOverlay() }
-    Timer { id: suppressTimer; interval: 800; onTriggered: root.suppress = false }
+    Timer {
+        id: suppressTimer; interval: 800
+        onTriggered: {
+            root.suppress = false;
+            if (root.chainPending) { root.chainPending = false; root.offerNext(); }
+        }
+    }
 
     // Watch the active window (the one being dragged / snapped with Meta+Arrow)
     Connections {
@@ -141,11 +221,9 @@ Item {
 
         function open() {
             const full = KWin.Workspace.clientArea(4 /* FullScreenArea */, root.snapped);
-            const a = KWin.Workspace.clientArea(root.maximizeArea, root.snapped);
-            const half = Math.floor(a.width / 2);
             x = full.x; y = full.y; width = full.width; height = full.height;
-            pickerRect = Qt.rect((root.freeSide === "left" ? a.x : a.x + a.width - half) - full.x,
-                                 a.y - full.y, half, a.height);
+            pickerRect = Qt.rect(root.targetRect.x - full.x, root.targetRect.y - full.y,
+                                 root.targetRect.width, root.targetRect.height);
             openGuard.restart();
             show();
             raise();
