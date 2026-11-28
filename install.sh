@@ -6,8 +6,14 @@
 #   ./install.sh --uninstall         disable and remove both scripts
 set -euo pipefail
 
-cd "$(dirname "$0")"
+REPO="$(cd "$(dirname "$0")" && pwd)"
 SCRIPTS=(snapassist windows-like-minimize)
+
+# Run kpackagetool6 from outside the repo: given a bare name it would otherwise
+# resolve ./snapassist etc. to the local folders here (issue #1).
+kpt() { (cd / && kpackagetool6 --type KWin/Script "$@"); }
+
+is_installed() { kpt --list 2>/dev/null | grep -qx "$1"; }
 
 kglobalaccel_set() { # component action-id friendly-name keys-variant
     gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
@@ -24,7 +30,7 @@ case "${1:-}" in
     --uninstall)
         for s in "${SCRIPTS[@]}"; do
             kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" false
-            kpackagetool6 --type KWin/Script --remove "$s" 2>/dev/null || true
+            if is_installed "$s"; then kpt --remove "$s"; fi
         done
         reload_kwin
         echo "Removed. You may want to restore Meta+Up/Down in System Settings -> Shortcuts -> KWin."
@@ -35,10 +41,10 @@ case "${1:-}" in
 esac
 
 for s in "${SCRIPTS[@]}"; do
-    if kpackagetool6 --type KWin/Script --show "$s" >/dev/null 2>&1; then
-        kpackagetool6 --type KWin/Script --upgrade "$s"
+    if is_installed "$s"; then
+        kpt --upgrade "$REPO/$s"
     else
-        kpackagetool6 --type KWin/Script --install "$s"
+        kpt --install "$REPO/$s"
     fi
     kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" true
 done
