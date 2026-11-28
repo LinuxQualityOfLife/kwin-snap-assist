@@ -44,11 +44,17 @@ To also get the Windows shortcuts, with `Meta+↑` to maximize and `Meta+↓` fr
 
 This removes the default "Quick Tile Top/Bottom" bindings from `Meta+↑` / `Meta+↓`.
 
-Run `./install.sh` again to update. To remove both scripts:
+Run `./install.sh` again to update. It also restarts the scripts, so the update takes effect right away.
+
+To remove both scripts:
 
 ```bash
 ./install.sh --uninstall
 ```
+
+This stops both scripts in the running KWin and deletes their files. It also removes their settings in
+`kwinrc` and their shortcuts (`Esc` for the picker, `Meta+↓`). If `--windows-shortcuts` was used, it puts
+`Meta+↑` / `Meta+↓` back on "Quick Tile Top/Bottom", like a default Plasma. Only the cloned repo is left.
 
 You can also turn each script on or off under **System Settings → Window Management → KWin Scripts**.
 
