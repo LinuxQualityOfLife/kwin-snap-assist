@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Name": "Snap Assist",
+        "Description": "Settings for the Snap Assist KWin script",
+        "Icon": "preferences-system-windows-script-test",
+        "License": "MIT",
+        "Authors": [
+            {
+                "Name": "Paulzgi"
+            }
+        ],
+        "Website": "https://github.com/Paulzgi/kwin-snap-assist"
+    }
+}

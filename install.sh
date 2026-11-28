@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Paulzgi
+# SPDX-License-Identifier: MIT
 # Install / update / remove the KWin scripts in this repo (KDE Plasma 6).
 #
 #   ./install.sh                     install or update both scripts and enable them
@@ -11,11 +13,18 @@ REPO="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 SCRIPTS=(snapassist windows-like-minimize)
 # Global shortcuts the scripts register themselves (component "kwin").
 SCRIPT_SHORTCUTS=("Snap Assist Close" "WindowsLikeMinimize")
+# Settings from System Settings -> KWin Scripts -> configure, stored in kwinrc [Script-<id>].
+SCRIPT_SETTINGS=("snapassist:AllScreens" "snapassist:DisabledScreens")
 
 # Shortcuts changed by --windows-shortcuts are recorded here, with their previous
 # value, so uninstall can restore exactly those (and only if still unchanged).
 STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/kwin-snap-assist"
 STATE="$STATE_DIR/shortcuts.state"   # lines: action<TAB>friendly name<TAB>previous keys<TAB>keys we set
+
+# Settings page module (kcm/), built from source and installed for this user only.
+KCM_DIR="$HOME/.local/lib/kwin-snap-assist"
+KCM_SO="$KCM_DIR/kcm_snapassist.so"
+SCRIPTS_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts"
 
 # Key codes (Qt::META | Qt::Key_...)
 META_UP=285212691
@@ -122,6 +131,28 @@ change_shortcut() { # action friendly new-keys [keycode]
     fi
 }
 
+# Build the settings page (screen dropdown). Optional: without the build tools the
+# script still works and System Settings shows the simple form from config.ui.
+build_kcm() {
+    local b="$REPO/build/kcm"
+    rm -f "$b/build.log"   # don't point the fallback message at an old log
+    command -v cmake >/dev/null && command -v c++ >/dev/null || return 1
+    mkdir -p "$b" &&
+        cmake -S "$REPO/kcm" -B "$b" -DCMAKE_BUILD_TYPE=Release >"$b/build.log" 2>&1 &&
+        cmake --build "$b" >>"$b/build.log" 2>&1 &&
+        mkdir -p "$KCM_DIR" && install -m 644 "$b/kcm_snapassist.so" "$KCM_SO"
+}
+
+# Write a path into the installed metadata's X-KDE-ConfigModule. The path is escaped
+# for JSON (\ and ") and then for the sed replacement (\ & and the | delimiter), so a
+# home folder like "/home/a&b|c" can't corrupt the file.
+set_config_module() { # path metadata-file
+    local v="$1"
+    v="${v//\\/\\\\}"; v="${v//\"/\\\"}"            # JSON
+    v="$(printf '%s' "$v" | sed -e 's/[\\&|]/\\&/g')"   # sed replacement
+    sed -i "s|\"X-KDE-ConfigModule\": \"[^\"]*\"|\"X-KDE-ConfigModule\": \"$v\"|" "$2"
+}
+
 case "${1:-}" in
     --uninstall)
         # Keep going if a step fails, so everything else is still cleaned up;
@@ -142,6 +173,18 @@ case "${1:-}" in
                     warn "Could not remove $s (files remain in ${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/)."
             fi
         done
+
+        # Remove the scripts' settings (an empty [Script-<id>] group disappears with them).
+        for entry in "${SCRIPT_SETTINGS[@]}"; do
+            kwriteconfig6 --file kwinrc --group "Script-${entry%%:*}" --key "${entry#*:}" --delete ||
+                warn "Could not remove the setting ${entry#*:} from kwinrc."
+        done
+
+        # Remove the settings page module.
+        if [[ -e "$KCM_SO" ]]; then
+            rm -f -- "$KCM_SO" || warn "Could not remove $KCM_SO."
+        fi
+        rmdir "$KCM_DIR" 2>/dev/null || true
 
         # Remove the scripts' own shortcuts (Esc for the picker, Meta+Down).
         for a in "${SCRIPT_SHORTCUTS[@]}"; do
@@ -208,6 +251,21 @@ for s in "${SCRIPTS[@]}"; do
     fi
     kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" true
 done
+
+# Settings page: use the built module (screen dropdown) if possible, else the simple form.
+if build_kcm; then
+    # Point the installed script at the module by absolute path (it lives outside Qt's plugin dirs).
+    set_config_module "$KCM_SO" "$SCRIPTS_DATA/snapassist/metadata.json"
+    echo "Settings page: full version (with screen dropdown)."
+else
+    rm -f -- "$KCM_SO" 2>/dev/null; rmdir "$KCM_DIR" 2>/dev/null || true
+    echo "Settings page: simple version (changes there apply after the next login or ./install.sh run)."
+    echo "  For the screen dropdown, install cmake, a C++ compiler and the KDE"
+    echo "  development packages, then run ./install.sh again:"
+    echo "    Fedora: sudo dnf install cmake gcc-c++ extra-cmake-modules kf6-kcmutils-devel"
+    echo "    Arch:   sudo pacman -S --needed cmake gcc extra-cmake-modules kcmutils"
+    [[ -f "$REPO/build/kcm/build.log" ]] && echo "  (build log: $REPO/build/kcm/build.log)"
+fi
 
 status=0
 if [[ "${1:-}" == "--windows-shortcuts" ]]; then
