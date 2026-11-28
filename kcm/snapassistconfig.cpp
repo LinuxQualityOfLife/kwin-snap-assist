@@ -34,7 +34,8 @@
 namespace
 {
 constexpr auto kGroup = "Script-snapassist";
-constexpr int NameRole = Qt::UserRole + 1; // screen name as the script matches it (e.g. "eDP-1")
+constexpr int NameRole = Qt::UserRole + 1;  // screen name as the script matches it (e.g. "eDP-1")
+constexpr int SavedRole = Qt::UserRole + 2; // the entries it was saved as (e.g. "U2720Q"), kept on save
 
 QString screenLabel(const QScreen *s)
 {
@@ -193,16 +194,16 @@ public:
             // Same matching as the script: connector name, model, or "manufacturer model"
             // (the simple form lets people type model names like "U2720Q").
             const QStringList names{s->name(), s->model(), QStringLiteral("%1 %2").arg(s->manufacturer(), s->model()).trimmed()};
-            bool off = false;
+            QStringList saved;
             for (const QString &entry : disabled) {
                 for (const QString &n : names) {
-                    if (!n.isEmpty() && entry.compare(n, Qt::CaseInsensitive) == 0) {
-                        off = true;
-                        matched << entry;
+                    if (!n.isEmpty() && entry.compare(n, Qt::CaseInsensitive) == 0 && !saved.contains(entry)) {
+                        saved << entry;
                     }
                 }
             }
-            addScreen(s->name(), screenLabel(s), !off);
+            matched << saved;
+            addScreen(s->name(), screenLabel(s), saved.isEmpty(), saved);
         }
         // Keep screens that are switched off but not connected right now, so they can be re-enabled.
         for (const QString &n : disabled) {
@@ -252,10 +253,11 @@ private:
         return list.contains(name, Qt::CaseInsensitive);
     }
 
-    void addScreen(const QString &name, const QString &label, bool on)
+    void addScreen(const QString &name, const QString &label, bool on, const QStringList &saved = {})
     {
         auto *it = new QStandardItem(label);
         it->setData(name, NameRole);
+        it->setData(saved, SavedRole);
         it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
         it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
         m_screens->items()->appendRow(it);
@@ -266,7 +268,11 @@ private:
         QStringList off;
         auto *model = m_screens->items();
         for (int i = 0; i < model->rowCount(); ++i) {
-            if (model->item(i)->checkState() != Qt::Checked) off << model->item(i)->data(NameRole).toString();
+            if (model->item(i)->checkState() == Qt::Checked) continue;
+            // Keep what was saved (a model name keeps working on any port); only a screen
+            // that's newly switched off is written by its connector name.
+            const QStringList saved = model->item(i)->data(SavedRole).toStringList();
+            off << (saved.isEmpty() ? QStringList{model->item(i)->data(NameRole).toString()} : saved);
         }
         return off;
     }
