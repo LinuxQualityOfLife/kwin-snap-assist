@@ -1,0 +1,7 @@
+{
+    "KPlugin": {
+        "Name": "Snap Assist",
+        "Description": "Settings for the Snap Assist KWin script",
+        "Icon": "preferences-system-windows-script-test"
+    }
+}

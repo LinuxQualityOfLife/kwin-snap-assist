@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Fallback settings form, used when install.sh can't build the settings module in kcm/
+     (which has a dropdown with every connected screen). -->
 <ui version="4.0">
  <class>SnapAssistConfigForm</class>
  <widget class="QWidget" name="SnapAssistConfigForm">
@@ -7,58 +9,79 @@
   </property>
   <layout class="QFormLayout" name="formLayout">
    <item row="0" column="0">
-    <widget class="QLabel" name="labelWindows">
+    <widget class="QLabel" name="labelScreens">
      <property name="text">
-      <string>Windows to offer:</string>
+      <string>No picker on:</string>
      </property>
     </widget>
    </item>
    <item row="0" column="1">
-    <widget class="QCheckBox" name="kcfg_AllScreens">
+    <layout class="QHBoxLayout" name="rowScreens">
+     <item>
+      <widget class="QLineEdit" name="kcfg_DisabledScreens">
+       <property name="placeholderText">
+        <string>e.g. HDMI-A-1, DP-2</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="infoScreens">
+       <property name="toolTip">
+        <string>Screens where the window picker doesn't open after snapping (snapping itself still works). Use connector names from "kscreen-doctor -o" or model names, separated by commas.</string>
+       </property>
+       <property name="icon">
+        <iconset theme="help-contextual"/>
+       </property>
+       <property name="autoRaise">
+        <bool>true</bool>
+       </property>
+       <property name="focusPolicy">
+        <enum>Qt::NoFocus</enum>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item row="1" column="0">
+    <widget class="QLabel" name="labelWindows">
      <property name="text">
-      <string>From all screens</string>
+      <string>Windows:</string>
      </property>
     </widget>
    </item>
    <item row="1" column="1">
-    <widget class="QLabel" name="labelHint">
-     <property name="text">
-      <string>Off: only windows on the screen where you snapped. On: also windows from your other screens; a picked window is moved over.</string>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
-     <property name="enabled">
-      <bool>false</bool>
-     </property>
-    </widget>
-   </item>
-   <item row="2" column="0">
-    <widget class="QLabel" name="labelDisabled">
-     <property name="text">
-      <string>No picker on screens:</string>
-     </property>
-    </widget>
-   </item>
-   <item row="2" column="1">
-    <widget class="QLineEdit" name="kcfg_DisabledScreens">
-     <property name="placeholderText">
-      <string>e.g. HDMI-A-1, DP-2</string>
-     </property>
-    </widget>
-   </item>
-   <item row="3" column="1">
-    <widget class="QLabel" name="labelDisabledHint">
-     <property name="text">
-      <string>Snapping still works on these screens, but the window picker doesn't open there. Use the connector name (shown by "kscreen-doctor -o" in a terminal, e.g. HDMI-A-1) or the monitor's model name, separated by commas.</string>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
-     <property name="enabled">
-      <bool>false</bool>
-     </property>
-    </widget>
+    <layout class="QHBoxLayout" name="rowWindows">
+     <item>
+      <widget class="QCheckBox" name="kcfg_AllScreens">
+       <property name="text">
+        <string>Include windows from other screens</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="infoWindows">
+       <property name="toolTip">
+        <string>Also offer windows from your other screens. A picked window is moved to the screen where you snapped.</string>
+       </property>
+       <property name="icon">
+        <iconset theme="help-contextual"/>
+       </property>
+       <property name="autoRaise">
+        <bool>true</bool>
+       </property>
+       <property name="focusPolicy">
+        <enum>Qt::NoFocus</enum>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="spacerWindows">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+      </spacer>
+     </item>
+    </layout>
    </item>
   </layout>
  </widget>

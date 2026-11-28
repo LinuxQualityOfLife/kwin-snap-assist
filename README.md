@@ -20,10 +20,15 @@ Snap a window to a **half** or a **quarter** of the screen, by dragging it to an
 By default only windows on the same monitor and virtual desktop are shown, minimized ones included.
 
 **Settings:** under **System Settings → Window Management → KWin Scripts**, click the configure button next to
-*Snap Assist*. **From all screens** also offers windows from your other monitors (labelled with the screen name);
-a picked window is moved to the monitor where you snapped. **No picker on screens** lists monitors where the picker
-shouldn't open (snapping itself still works there). Use connector names like `HDMI-A-1` (see `kscreen-doctor -o`)
-or the monitor's model name, separated by commas. Changes apply right away.
+*Snap Assist*:
+
+- **Show picker on:** a dropdown with every connected screen. Untick a screen and the picker no longer opens there
+  (snapping itself still works). Switched-off screens that aren't connected right now stay in the list.
+- **Include windows from other screens:** also offer windows from your other monitors (labelled with the screen
+  name). A picked window is moved to the monitor where you snapped.
+
+Changes apply right away. The settings page is a small C++ module that `install.sh` builds for you. Without the build
+tools, the scripts still work and the page falls back to a simpler form, where you type screen names instead of ticking them.
 
 ## Windows-like Minimize
 
@@ -35,6 +40,13 @@ or the monitor's model name, separated by commas. Changes apply right away.
 ## Install
 
 Requires Plasma 6 (`kpackagetool6`, `kwriteconfig6`, `gdbus`). Tested on Plasma 6.8 / Wayland.
+
+For the full settings page (screen dropdown), also install the build tools before running `install.sh`:
+
+```bash
+sudo dnf install cmake gcc-c++ extra-cmake-modules kf6-kcmutils-devel   # Fedora
+sudo pacman -S --needed cmake gcc extra-cmake-modules kcmutils          # Arch / CachyOS
+```
 
 ```bash
 git clone https://github.com/Paulzgi/kwin-snap-assist.git
@@ -58,7 +70,7 @@ To remove both scripts:
 ./install.sh --uninstall
 ```
 
-This stops both scripts in the running KWin and deletes their files. It also removes their settings in
+This stops both scripts in the running KWin and deletes their files and the settings page module. It also removes their settings in
 `kwinrc` (including the Snap Assist settings) and their shortcuts (`Esc` for the picker, `Meta+↓`). If `--windows-shortcuts` was used, every shortcut it
 changed goes back to the value it had before. `--windows-shortcuts` records those values in
 `~/.local/share/kwin-snap-assist/shortcuts.state`. A shortcut you changed yourself afterwards is left alone, and a plain
