@@ -57,18 +57,29 @@ reload_kwin() {
 # Set a shortcut and record its previous value (the first recorded previous value
 # is kept, so repeated installs still restore the original binding).
 change_shortcut() { # action friendly new-keys
-    local cur prev
+    local cur prev existing="" tmp
     cur="$(get_keys "$1" "$2")"
     [[ "$(norm "$cur")" == "$(norm "$3")" ]] && return 0   # already as wanted: nothing to record
+    if [[ -e "$STATE" ]]; then
+        existing="$(cat -- "$STATE")" || { echo "Could not read $STATE; not changing '$2'." >&2; return 1; }
+    fi
     prev="$cur"
-    if [[ -f "$STATE" ]] && grep -q "^$1"$'\t' "$STATE"; then
-        prev="$(grep "^$1"$'\t' "$STATE" | head -n1 | cut -f3)"
+    local line
+    line="$(grep "^$1"$'\t' <<<"$existing" | head -n1 || true)"
+    [[ -n "$line" ]] && prev="$(cut -f3 <<<"$line")"   # keep the original binding from an earlier install
+
+    # Save the restore record first, atomically (temp file + rename). If saving
+    # fails, stop before touching the live shortcut, so nothing is lost (review of #7).
+    tmp="$STATE.tmp.$$"
+    if ! { mkdir -p "$STATE_DIR" &&
+           { grep -v "^$1"$'\t' <<<"$existing" | grep -v '^$' || true
+             printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$prev" "$3"; } > "$tmp" &&
+           mv -f "$tmp" "$STATE"; } 2>/dev/null; then
+        rm -f "$tmp" 2>/dev/null
+        echo "Could not save the previous value of '$2' to $STATE; not changing it." >&2
+        return 1
     fi
     set_keys "$1" "$2" "$3"
-    mkdir -p "$STATE_DIR"
-    { [[ -f "$STATE" ]] && grep -v "^$1"$'\t' "$STATE" || true; } > "$STATE.tmp"
-    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$prev" "$3" >> "$STATE.tmp"
-    mv "$STATE.tmp" "$STATE"
 }
 
 case "${1:-}" in
@@ -98,28 +109,36 @@ case "${1:-}" in
 
         # Undo only what --windows-shortcuts changed. Each record is dropped once
         # restored; failed ones stay so a later uninstall can retry them.
-        if [[ -f "$STATE" ]]; then
-            : > "$STATE.tmp"
-            while IFS=$'\t' read -r action friendly prev ours; do
-                [[ -n "$action" ]] || continue
-                cur="$(get_keys "$action" "$friendly" 2>/dev/null)" || {
-                    warn "Could not read the shortcut '$friendly'; will retry on the next uninstall."
-                    printf '%s\t%s\t%s\t%s\n' "$action" "$friendly" "$prev" "$ours" >> "$STATE.tmp"; continue; }
-                if [[ "$(norm "$cur")" != "$(norm "$ours")" ]]; then
-                    echo "Left '$friendly' as it is (it was changed after installing)."
-                elif set_keys "$action" "$friendly" "$prev" 2>/dev/null &&
-                     [[ "$(norm "$(get_keys "$action" "$friendly" 2>/dev/null)")" == "$(norm "$prev")" ]]; then
-                    echo "Restored the shortcut '$friendly'."
-                else
-                    warn "Could not restore the shortcut '$friendly'; will retry on the next uninstall."
-                    printf '%s\t%s\t%s\t%s\n' "$action" "$friendly" "$prev" "$ours" >> "$STATE.tmp"
-                fi
-            done < <(tac "$STATE")   # newest first: Maximize frees Meta+Up before Quick Tile Top gets it back
-            if [[ -s "$STATE.tmp" ]]; then
-                mv "$STATE.tmp" "$STATE"
+        if [[ -e "$STATE" ]]; then
+            # Read the whole backup first; if that fails, keep it and report it,
+            # instead of treating it as empty and deleting it (review of #7).
+            if ! records="$(tac -- "$STATE")"; then
+                warn "Could not read $STATE; shortcuts were not restored and the file was kept."
             else
-                rm -f "$STATE.tmp" "$STATE"
-                rmdir "$STATE_DIR" 2>/dev/null || true
+                remaining=""
+                keep() { remaining="$(printf '%s\t%s\t%s\t%s' "$action" "$friendly" "$prev" "$ours")"$'\n'"$remaining"; }
+                while IFS=$'\t' read -r action friendly prev ours; do
+                    [[ -n "$action" ]] || continue
+                    if ! cur="$(get_keys "$action" "$friendly" 2>/dev/null)"; then
+                        warn "Could not read the shortcut '$friendly'; will retry on the next uninstall."
+                        keep
+                    elif [[ "$(norm "$cur")" != "$(norm "$ours")" ]]; then
+                        echo "Left '$friendly' as it is (it was changed after installing)."
+                    elif set_keys "$action" "$friendly" "$prev" 2>/dev/null &&
+                         [[ "$(norm "$(get_keys "$action" "$friendly" 2>/dev/null)")" == "$(norm "$prev")" ]]; then
+                        echo "Restored the shortcut '$friendly'."
+                    else
+                        warn "Could not restore the shortcut '$friendly'; will retry on the next uninstall."
+                        keep
+                    fi
+                done <<<"$records"   # newest first: Maximize frees Meta+Up before Quick Tile Top gets it back
+                if [[ -n "$remaining" ]]; then
+                    { printf '%s' "$remaining" > "$STATE.tmp.$$" && mv -f "$STATE.tmp.$$" "$STATE"; } 2>/dev/null ||
+                        { rm -f "$STATE.tmp.$$" 2>/dev/null; warn "Could not update $STATE; it still lists already restored shortcuts."; }
+                else
+                    rm -f -- "$STATE" 2>/dev/null || warn "Could not delete $STATE."
+                    rmdir "$STATE_DIR" 2>/dev/null || true
+                fi
             fi
         fi
 

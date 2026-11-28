@@ -58,6 +58,11 @@ changed goes back to the value it had before. `--windows-shortcuts` records thos
 `~/.local/share/kwin-snap-assist/shortcuts.state`. A shortcut you changed yourself afterwards is left alone, and a plain
 install never touches your shortcuts. Only the cloned repo is left.
 
+> **Installed with `--windows-shortcuts` before this version?** Older installers didn't record your previous
+> shortcuts, so uninstall can't restore them automatically. Reset them under **System Settings → Shortcuts → KWin**
+> ("Maximise Window", "Minimise Window", "Quick Tile Window to the Top/Bottom"). Alternatively, reset them there
+> first and then run `./install.sh --windows-shortcuts` again with this version, so it records them.
+
 You can also turn each script on or off under **System Settings → Window Management → KWin Scripts**.
 
 ## Notes
