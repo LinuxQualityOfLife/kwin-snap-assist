@@ -3,12 +3,24 @@
 #
 #   ./install.sh                     install or update both scripts and enable them
 #   ./install.sh --windows-shortcuts also set Meta+Up = Maximize and free Meta+Down
-#   ./install.sh --uninstall         disable and remove both scripts
+#   ./install.sh --uninstall         stop and remove both scripts and everything they left behind
 set -euo pipefail
 
 # CDPATH cleared: with it set, `cd` echoes the directory and REPO would hold it twice.
 REPO="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 SCRIPTS=(snapassist windows-like-minimize)
+# Global shortcuts the scripts register themselves (component "kwin").
+SCRIPT_SHORTCUTS=("Snap Assist Close" "WindowsLikeMinimize")
+
+# Shortcuts changed by --windows-shortcuts are recorded here, with their previous
+# value, so uninstall can restore exactly those (and only if still unchanged).
+STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/kwin-snap-assist"
+STATE="$STATE_DIR/shortcuts.state"   # lines: action<TAB>friendly name<TAB>previous keys<TAB>keys we set
+
+# Key codes (Qt::META | Qt::Key_...)
+META_UP=285212691
+
+NO_KWIN_HINT="Can't reach KWin on the session D-Bus. Run this from a terminal inside your Plasma session (not over SSH or as another user)."
 
 # Run kpackagetool6 from outside the repo: given a bare name it would otherwise
 # resolve ./snapassist etc. to the local folders here (issue #1).
@@ -16,10 +28,47 @@ kpt() { (cd / && kpackagetool6 --type KWin/Script "$@"); }
 
 is_installed() { kpt --list 2>/dev/null | grep -qx "$1"; }
 
-kglobalaccel_set() { # component action-id friendly-name keys-variant
+kwin_reachable() {
+    gdbus call --session --dest org.kde.KWin --object-path /KWin \
+        --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1
+}
+
+kglobalaccel() { # method args...
     gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
-        --method org.kde.KGlobalAccel.setForeignShortcutKeys \
-        "['kwin','$1','KWin','$2']" "$3" >/dev/null
+        --method "org.kde.KGlobalAccel.$1" "${@:2}"
+}
+
+# Current keys of a kwin action, as a GVariant a(ai) usable for set_keys again.
+# Read from kglobalaccel itself: kglobalshortcutsrc is written with a delay.
+get_keys() { # action friendly
+    kglobalaccel shortcutKeys "['kwin','$1','KWin','$2']" | sed -E 's/^\((.*),\)$/\1/'
+}
+
+set_keys() { # action friendly keys-variant
+    kglobalaccel setForeignShortcutKeys "['kwin','$1','KWin','$2']" "$3" >/dev/null
+}
+
+# Normalise for comparison: "[([285212691, 0, 0, 0],)]" == "[([285212691],)]", "@a(ai) []" == "[]".
+norm() { sed -e 's/@a(ai) //' -e 's/, 0//g' -e 's/ //g' <<<"$1"; }
+
+# Set keys and check KDE really applied them: kglobalaccel silently ignores a key
+# that another action still holds.
+set_keys_checked() { # action friendly keys
+    set_keys "$1" "$2" "$3" 2>/dev/null &&
+        [[ "$(norm "$(get_keys "$1" "$2" 2>/dev/null)")" == "$(norm "$3")" ]]
+}
+
+# Other actions (any component) that already use this key, as "Friendly name (component)" lines.
+key_users() { # keycode action-to-ignore
+    kglobalaccel globalShortcutsByKey "([$1],)" "(0,)" 2>/dev/null |
+        grep -oE "\('[^']*', '[^']*', '[^']*', '[^']*'" |
+        sed -E "s/^\('([^']*)', '([^']*)', '([^']*)', '([^']*)'/\3\t\1\t\2 (\4)/" |
+        awk -F'\t' -v me="$2" '!($1 == "kwin" && $2 == me) { print $3 }'
+}
+
+scripting() { # method args...
+    gdbus call --session --dest org.kde.KWin --object-path /Scripting \
+        --method "org.kde.kwin.Scripting.$1" "${@:2}"
 }
 
 reload_kwin() {
@@ -27,33 +76,129 @@ reload_kwin() {
         --method org.kde.KWin.reconfigure >/dev/null
 }
 
+# Replace the state file atomically (temp file + rename); an empty content deletes it.
+write_state() { # content
+    if [[ -z "$1" ]]; then
+        rm -f -- "$STATE" 2>/dev/null || return 1
+        rmdir "$STATE_DIR" 2>/dev/null || true
+        return 0
+    fi
+    local tmp="$STATE.tmp.$$"
+    { mkdir -p "$STATE_DIR" && printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$STATE"; } 2>/dev/null ||
+        { rm -f "$tmp" 2>/dev/null; return 1; }
+}
+
+# Set a shortcut and record its previous value (the first recorded previous value
+# is kept, so repeated installs still restore the original binding).
+# Returns 0 = changed (or already as wanted), 1 = state file unusable (stop), 2 = key in use / not applied.
+change_shortcut() { # action friendly new-keys [keycode]
+    local cur prev existing="" line others users
+    cur="$(get_keys "$1" "$2")" || return 1
+    [[ "$(norm "$cur")" == "$(norm "$3")" ]] && return 0   # already as wanted: nothing to record
+    # KDE would happily bind the key to a second action; don't create such a clash.
+    if [[ -n "${4:-}" ]]; then
+        users="$(key_users "$4" "$1")"
+        if [[ -n "$users" ]]; then
+            echo "Not changing '$2': the key is already used by $(paste -sd, <<<"$users" | sed 's/,/, /g')." >&2
+            return 2
+        fi
+    fi
+    if [[ -e "$STATE" ]]; then
+        existing="$(cat -- "$STATE")" || { echo "Could not read $STATE." >&2; return 1; }
+    fi
+    line="$(grep "^$1"$'\t' <<<"$existing" | head -n1 || true)"
+    prev="$cur"
+    [[ -n "$line" ]] && prev="$(cut -f3 <<<"$line")"   # keep the original binding from an earlier install
+    others="$(grep -v "^$1"$'\t' <<<"$existing" | grep -v '^$' || true)"
+
+    # Save the restore record first: if that fails, the live shortcut stays untouched.
+    write_state "$others${others:+$'\n'}$1"$'\t'"$2"$'\t'"$prev"$'\t'"$3" ||
+        { echo "Could not write $STATE." >&2; return 1; }
+    if ! set_keys_checked "$1" "$2" "$3"; then
+        # Not applied (key taken by another action): drop the record again, so
+        # uninstall doesn't think we changed this shortcut.
+        write_state "$existing" || echo "Warning: could not undo the record for '$2' in $STATE." >&2
+        return 2
+    fi
+}
+
 case "${1:-}" in
     --uninstall)
-        # Keep going if one removal fails, so the other script is still removed
-        # and KWin is reloaded; report the failure at the end.
-        failed=()
+        # Keep going if a step fails, so everything else is still cleaned up;
+        # report what failed at the end.
+        status=0
+        warn() { echo "$*" >&2; status=1; }
+        kwin_reachable || warn "$NO_KWIN_HINT Files are removed anyway; KWin and shortcuts are left for a later run."
+
         for s in "${SCRIPTS[@]}"; do
-            kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" false
+            # KWin keeps running a loaded script even after its files are gone and
+            # it's disabled, so stop it explicitly (issue #6).
+            scripting unloadScript "$s" >/dev/null 2>&1 ||
+                warn "Could not stop $s in KWin; it may keep running until you log out and back in."
+            kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" --delete ||
+                warn "Could not remove the ${s}Enabled entry from kwinrc."
             if is_installed "$s"; then
-                kpt --remove "$s" || failed+=("$s")
+                kpt --remove "$s" ||
+                    warn "Could not remove $s (files remain in ${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/)."
             fi
         done
-        status=0
-        if (( ${#failed[@]} )); then
-            echo "Could not remove: ${failed[*]} (disabled, but files remain in ${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/)." >&2
-            status=1
+
+        # Remove the scripts' own shortcuts (Esc for the picker, Meta+Down).
+        for a in "${SCRIPT_SHORTCUTS[@]}"; do
+            kglobalaccel unregister "kwin" "$a" >/dev/null 2>&1 || warn "Could not remove the shortcut '$a'."
+        done
+
+        # Undo only what --windows-shortcuts changed. Records that can't be restored
+        # yet stay in the file, so a later uninstall can retry them.
+        if [[ -e "$STATE" ]]; then
+            # Read the whole backup first; if that fails, keep it instead of
+            # treating it as empty and deleting it.
+            if ! records="$(cat -- "$STATE")"; then
+                warn "Could not read $STATE; shortcuts were not restored and the file was kept."
+            else
+                mapfile -t pending < <(grep -v '^$' <<<"$records" || true)
+                # Several passes, so the order in the file doesn't matter: a key that is
+                # still taken (e.g. Meta+Up by Maximize) becomes free in an earlier pass.
+                for _ in 1 2 3 4 5; do
+                    (( ${#pending[@]} )) || break
+                    still=() progress=0
+                    for rec in "${pending[@]}"; do
+                        IFS=$'\t' read -r action friendly prev ours <<<"$rec"
+                        if ! cur="$(get_keys "$action" "$friendly" 2>/dev/null)"; then
+                            still+=("$rec")
+                        elif [[ "$(norm "$cur")" != "$(norm "$ours")" ]]; then
+                            echo "Left '$friendly' as it is (it was changed after installing)."; progress=1
+                        elif set_keys_checked "$action" "$friendly" "$prev"; then
+                            echo "Restored the shortcut '$friendly'."; progress=1
+                        else
+                            still+=("$rec")
+                        fi
+                    done
+                    pending=("${still[@]+"${still[@]}"}")
+                    (( progress )) || break
+                done
+                for rec in "${pending[@]+"${pending[@]}"}"; do
+                    warn "Could not restore the shortcut '$(cut -f2 <<<"$rec")'; will retry on the next uninstall."
+                done
+                write_state "$(printf '%s\n' "${pending[@]+"${pending[@]}"}" | grep -v '^$' || true)" ||
+                    warn "Could not update $STATE."
+            fi
         fi
-        if ! reload_kwin; then
-            echo "Could not ask KWin to reload; the scripts may keep running until you log out and back in." >&2
-            status=1
-        fi
+
+        reload_kwin 2>/dev/null || warn "Could not ask KWin to reload its configuration."
         (( status == 0 )) || exit "$status"
-        echo "Removed. You may want to restore Meta+Up/Down in System Settings -> Shortcuts -> KWin."
+        echo "Removed Snap Assist and Windows-like Minimize."
         exit 0
         ;;
     ""|--windows-shortcuts) ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
 esac
+
+# Everything below talks to KWin; check that first instead of failing halfway.
+if ! kwin_reachable; then
+    echo "$NO_KWIN_HINT Nothing was changed." >&2
+    exit 1
+fi
 
 for s in "${SCRIPTS[@]}"; do
     if is_installed "$s"; then
@@ -64,16 +209,62 @@ for s in "${SCRIPTS[@]}"; do
     kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" true
 done
 
+status=0
 if [[ "${1:-}" == "--windows-shortcuts" ]]; then
     # Meta+Up / Meta+Down are "Quick Tile Top/Bottom" by default: free them,
     # put Maximize on Meta+Up, and leave Meta+Down to the Windows-like Minimize script.
-    kglobalaccel_set "Window Quick Tile Top"    "Quick Tile Window to the Top"    "@a(ai) []"
-    kglobalaccel_set "Window Quick Tile Bottom" "Quick Tile Window to the Bottom" "@a(ai) []"
-    kglobalaccel_set "Window Minimize"          "Minimise Window"                 "@a(ai) []"
-    kglobalaccel_set "Window Maximize"          "Maximise Window"                 "[([285212691],)]" # Meta+Up
-    echo "Shortcuts: Meta+Up = Maximize, Meta+Down = restore / minimize."
+    changes=(
+        "Window Quick Tile Top|Quick Tile Window to the Top|@a(ai) []"
+        "Window Quick Tile Bottom|Quick Tile Window to the Bottom|@a(ai) []"
+        "Window Minimize|Minimise Window|@a(ai) []"
+        "Window Maximize|Maximise Window|[([$META_UP],)]|$META_UP"
+    )
+    done_list=() refused=() skipped=()
+    for c in "${changes[@]}"; do
+        IFS='|' read -r action friendly keys keycode <<<"$c"
+        if (( ${#skipped[@]} )); then skipped+=("$friendly"); continue; fi
+        rc=0; change_shortcut "$action" "$friendly" "$keys" "$keycode" || rc=$?
+        case $rc in
+            0) done_list+=("$friendly") ;;
+            2) refused+=("$friendly") ;;
+            *) skipped+=("$friendly") ;;   # state file unusable: don't change anything else
+        esac
+    done
+    (( ${#done_list[@]} )) && printf 'Shortcuts set: %s\n' "$(IFS=,; echo "${done_list[*]}" | sed 's/,/, /g')"
+    if (( ${#refused[@]} )); then
+        printf "Not changed (key already in use): %s\n" "$(IFS=,; echo "${refused[*]}" | sed 's/,/, /g')" >&2
+        status=1
+    fi
+    if (( ${#skipped[@]} )); then
+        printf 'Not changed, because the previous values could not be saved: %s\n' "$(IFS=,; echo "${skipped[*]}" | sed 's/,/, /g')" >&2
+        status=1
+    fi
 fi
 
+# Restart the scripts so an update takes effect now: KWin keeps running the
+# old code of an already loaded script until it is unloaded.
+for s in "${SCRIPTS[@]}"; do
+    scripting unloadScript "$s" >/dev/null
+done
 reload_kwin
-echo "Installed and enabled: ${SCRIPTS[*]}"
+
+# Right after KWin starts, KPackage may still serve a stale plugin list (cached for
+# ~20 s), so Scripting.start can succeed without loading the new scripts. Retry.
+missing=("${SCRIPTS[@]}")
+for _ in $(seq 1 15); do
+    scripting start >/dev/null
+    missing=()
+    for s in "${SCRIPTS[@]}"; do
+        [[ "$(scripting isScriptLoaded "$s")" == "(true,)" ]] || missing+=("$s")
+    done
+    (( ${#missing[@]} == 0 )) && break
+    sleep 2
+done
+if (( ${#missing[@]} )); then
+    echo "Installed, but KWin did not load: ${missing[*]}. Log out and back in, or run ./install.sh again." >&2
+    exit 1
+fi
+
+echo "Installed and running: ${SCRIPTS[*]}"
 echo "If Meta+Down does nothing, assign it to 'Windows-like Minimize' in System Settings -> Shortcuts -> KWin."
+exit "$status"
