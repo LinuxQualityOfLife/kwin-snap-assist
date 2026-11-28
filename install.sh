@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Install / update / remove the KWin scripts in this repo (KDE Plasma 6).
+#
+#   ./install.sh                     install or update both scripts and enable them
+#   ./install.sh --windows-shortcuts also set Meta+Up = Maximize and free Meta+Down
+#   ./install.sh --uninstall         disable and remove both scripts
+set -euo pipefail
+
+cd "$(dirname "$0")"
+SCRIPTS=(snapassist windows-like-minimize)
+
+kglobalaccel_set() { # component action-id friendly-name keys-variant
+    gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+        --method org.kde.KGlobalAccel.setForeignShortcutKeys \
+        "['kwin','$1','KWin','$2']" "$3" >/dev/null
+}
+
+reload_kwin() {
+    gdbus call --session --dest org.kde.KWin --object-path /KWin \
+        --method org.kde.KWin.reconfigure >/dev/null
+}
+
+case "${1:-}" in
+    --uninstall)
+        for s in "${SCRIPTS[@]}"; do
+            kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" false
+            kpackagetool6 --type KWin/Script --remove "$s" 2>/dev/null || true
+        done
+        reload_kwin
+        echo "Removed. You may want to restore Meta+Up/Down in System Settings -> Shortcuts -> KWin."
+        exit 0
+        ;;
+    ""|--windows-shortcuts) ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+esac
+
+for s in "${SCRIPTS[@]}"; do
+    if kpackagetool6 --type KWin/Script --show "$s" >/dev/null 2>&1; then
+        kpackagetool6 --type KWin/Script --upgrade "$s"
+    else
+        kpackagetool6 --type KWin/Script --install "$s"
+    fi
+    kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" true
+done
+
+if [[ "${1:-}" == "--windows-shortcuts" ]]; then
+    # Meta+Up / Meta+Down are "Quick Tile Top/Bottom" by default: free them,
+    # put Maximize on Meta+Up, and leave Meta+Down to the Windows-like Minimize script.
+    kglobalaccel_set "Window Quick Tile Top"    "Quick Tile Window to the Top"    "@a(ai) []"
+    kglobalaccel_set "Window Quick Tile Bottom" "Quick Tile Window to the Bottom" "@a(ai) []"
+    kglobalaccel_set "Window Minimize"          "Minimise Window"                 "@a(ai) []"
+    kglobalaccel_set "Window Maximize"          "Maximise Window"                 "[([285212691],)]" # Meta+Up
+    echo "Shortcuts: Meta+Up = Maximize, Meta+Down = restore / minimize."
+fi
+
+reload_kwin
+echo "Installed and enabled: ${SCRIPTS[*]}"
+echo "If Meta+Down does nothing, assign it to 'Windows-like Minimize' in System Settings -> Shortcuts -> KWin."

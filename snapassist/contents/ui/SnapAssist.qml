@@ -1,0 +1,315 @@
+// Snap Assist for KWin (Plasma 6)
+// After a window is snapped to the left/right half, shows the other windows
+// on the empty half. Click one to snap it there. Click anywhere else or press Esc to cancel.
+
+import QtQuick
+import QtQuick.Window
+import org.kde.kirigami as Kirigami
+import org.kde.kwin as KWin
+import org.kde.plasma.components as PC3
+
+Item {
+    id: root
+
+    property var snapped: null        // the window the user just snapped
+    property string freeSide: ""      // "left" or "right": side to fill
+    property bool suppress: false     // true while we snap the chosen window ourselves
+    property var windowList: []
+
+    readonly property int maximizeArea: (KWin.Workspace.MaximizeArea !== undefined) ? KWin.Workspace.MaximizeArea : 2
+    readonly property int tolerance: 40
+
+    function sideOf(w) {
+        if (!w || w.fullScreen) return "";
+        const a = KWin.Workspace.clientArea(maximizeArea, w);
+        const g = w.frameGeometry;
+        const halfW = a.width / 2;
+        if (Math.abs(g.width - halfW) > tolerance || Math.abs(g.height - a.height) > tolerance)
+            return "";
+        if (Math.abs(g.x - a.x) <= tolerance) return "left";
+        if (Math.abs((g.x + g.width) - (a.x + a.width)) <= tolerance) return "right";
+        return "";
+    }
+
+    function onCurrentDesktop(w) {
+        if (w.onAllDesktops) return true;
+        const ds = w.desktops || [];
+        for (let i = 0; i < ds.length; ++i)
+            if (ds[i] === KWin.Workspace.currentDesktop) return true;
+        return false;
+    }
+
+    function candidates() {
+        const list = [];
+        const order = KWin.Workspace.stackingOrder;
+        for (let i = order.length - 1; i >= 0; --i) {   // topmost first
+            const w = order[i];
+            if (!w || w === snapped) continue;
+            if (!w.normalWindow || w.skipTaskbar || w.skipSwitcher) continue;
+            if (w.caption === "Snap Assist") continue;
+            if (w.output !== snapped.output) continue;
+            if (!onCurrentDesktop(w)) continue;
+            list.push(w);
+        }
+        return list;
+    }
+
+    function check() {
+        if (suppress) return;
+        const w = KWin.Workspace.activeWindow;
+        if (!w || !w.normalWindow) return;
+        if (w.move || w.resize) return;          // still dragging
+        const side = sideOf(w);
+        if (side === "") return;
+        snapped = w;
+        freeSide = side === "left" ? "right" : "left";
+        let c = [];
+        try { c = candidates(); } catch (e) { console.warn("SNAPASSIST candidates error", e); }
+        if (c.length === 0) return;
+        windowList = c;
+        try { overlay.open(); } catch (e) { console.warn("SNAPASSIST open error", e); }
+    }
+
+    function choose(w) {
+        overlay.close();
+        suppress = true;
+        if (w.minimized) w.minimized = false;
+        KWin.Workspace.activeWindow = w;
+        if (freeSide === "left") KWin.Workspace.slotWindowQuickTileLeft();
+        else KWin.Workspace.slotWindowQuickTileRight();
+        suppressTimer.restart();
+    }
+
+
+    Timer { id: checkTimer; interval: 250; onTriggered: root.check() }
+    Timer { id: openGuard; interval: 400 }
+    Timer { id: focusTimer; interval: 150; onTriggered: overlay.focusOverlay() }
+    Timer { id: suppressTimer; interval: 800; onTriggered: root.suppress = false }
+
+    // Watch the active window (the one being dragged / snapped with Meta+Arrow)
+    Connections {
+        target: KWin.Workspace.activeWindow
+        ignoreUnknownSignals: true
+        function onQuickTileModeChanged() { checkTimer.restart(); }
+        function onTileChanged() { checkTimer.restart(); }
+        function onInteractiveMoveResizeFinished() { checkTimer.restart(); }
+        function onFrameGeometryChanged() { if (!root.suppress && !overlay.visible) checkTimer.restart(); }
+    }
+
+    // Close if the snapped window moves away
+    Connections {
+        target: overlay.visible ? root.snapped : null
+        ignoreUnknownSignals: true
+        function onInteractiveMoveResizeStarted() { overlay.close(); }
+        function onClosed() { overlay.close(); }
+        function onMinimizedChanged() { overlay.close(); }
+        function onFullScreenChanged() { overlay.close(); }
+        function onMaximizedChanged() { overlay.close(); }
+        function onFrameGeometryChanged() { if (!openGuard.running) overlay.close(); }
+    }
+
+    Connections {
+        target: KWin.Workspace
+        function onCurrentDesktopChanged() { overlay.close(); }
+        function onWindowActivated(w) {
+            if (overlay.visible && !openGuard.running && w && w.normalWindow && w.caption !== "Snap Assist")
+                overlay.close();
+        }
+    }
+
+    // KWin never gives keyboard input to script windows, so Esc is a KWin
+    // shortcut that only exists (and grabs Esc) while the picker is visible.
+    Loader {
+        active: overlay.visible
+        sourceComponent: KWin.ShortcutHandler {
+            name: "Snap Assist Close"
+            text: "Snap Assist: close picker"
+            sequence: "Escape"
+            onActivated: overlay.close()
+        }
+    }
+
+    // Full-screen, transparent window: the picker sits on the free half,
+    // a click anywhere outside a window card closes it.
+    Window {
+        id: overlay
+        title: "Snap Assist"
+        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+        color: "transparent"
+
+        property rect pickerRect: Qt.rect(0, 0, 0, 0)
+
+        function open() {
+            const full = KWin.Workspace.clientArea(4 /* FullScreenArea */, root.snapped);
+            const a = KWin.Workspace.clientArea(root.maximizeArea, root.snapped);
+            const half = Math.floor(a.width / 2);
+            x = full.x; y = full.y; width = full.width; height = full.height;
+            pickerRect = Qt.rect((root.freeSide === "left" ? a.x : a.x + a.width - half) - full.x,
+                                 a.y - full.y, half, a.height);
+            openGuard.restart();
+            show();
+            raise();
+            requestActivate();
+            content.forceActiveFocus();
+            Qt.callLater(focusOverlay);
+            focusTimer.restart();
+        }
+        function focusOverlay() {
+            if (!visible) return;
+            requestActivate();
+            content.forceActiveFocus();
+        }
+        function close() { if (visible) hide(); root.windowList = []; }
+
+        onActiveChanged: if (!active && visible && !openGuard.running) close()
+
+        Item {
+            id: content
+            anchors.fill: parent
+            focus: true
+            Keys.onEscapePressed: overlay.close()
+
+            Shortcut {
+                sequences: ["Escape"]
+                context: Qt.WindowShortcut
+                onActivated: overlay.close()
+            }
+
+            // Click anywhere that isn't a window card = cancel
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                onPressed: overlay.close()
+            }
+
+            Rectangle {
+                id: picker
+                x: overlay.pickerRect.x + Kirigami.Units.smallSpacing
+                y: overlay.pickerRect.y + Kirigami.Units.smallSpacing
+                width: overlay.pickerRect.width - 2 * Kirigami.Units.smallSpacing
+                height: overlay.pickerRect.height - 2 * Kirigami.Units.smallSpacing
+                radius: Kirigami.Units.cornerRadius * 2
+                color: Qt.alpha(Kirigami.Theme.backgroundColor, 0.92)
+                border.width: 1
+                border.color: Qt.alpha(Kirigami.Theme.textColor, 0.15)
+
+            MouseArea {   // empty space in the picker (header area etc.) = cancel
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                onPressed: overlay.close()
+            }
+
+            Row {
+                id: header
+                z: 1
+                anchors.top: parent.top
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.topMargin: Kirigami.Units.gridUnit
+                spacing: Kirigami.Units.largeSpacing
+                PC3.Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Choose a window for this side"
+                }
+                PC3.Button {
+                    text: "Keep as is"
+                    icon.name: "dialog-cancel"
+                    onClicked: overlay.close()
+                    PC3.ToolTip.text: "Close without choosing (Esc)"
+                    PC3.ToolTip.visible: hovered
+                    PC3.ToolTip.delay: Kirigami.Units.toolTipDelay
+                }
+            }
+
+            Flickable {
+                id: flick
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.gridUnit
+                anchors.topMargin: header.height + Kirigami.Units.gridUnit * 2
+                contentWidth: width
+                contentHeight: Math.max(height, flow.implicitHeight)
+                clip: true
+                interactive: flow.implicitHeight > height
+
+                MouseArea {   // empty space between/around the cards = cancel
+                    width: flick.contentWidth
+                    height: flick.contentHeight
+                    acceptedButtons: Qt.AllButtons
+                    onPressed: overlay.close()
+                }
+
+                Flow {
+                    id: flow
+                    width: parent.width
+                    y: Math.max(0, (flick.height - implicitHeight) / 2)
+                    spacing: Kirigami.Units.gridUnit
+
+                    readonly property int cols: Math.max(1, Math.min(3, Math.ceil(Math.sqrt(root.windowList.length))))
+                    readonly property real cardWidth: Math.min(Kirigami.Units.gridUnit * 18,
+                                                               (width - spacing * (cols - 1)) / cols)
+                    leftPadding: Math.max(0, (width - (cols * cardWidth + (cols - 1) * spacing)) / 2)
+
+                    Repeater {
+                        model: root.windowList
+                        delegate: Rectangle {
+                            id: card
+                            required property var modelData
+                            readonly property var win: modelData
+                            width: flow.cardWidth
+                            height: thumbBox.height + captionRow.height + Kirigami.Units.largeSpacing * 3
+                            radius: Kirigami.Units.cornerRadius * 2
+                            color: hover.hovered ? Qt.alpha(Kirigami.Theme.highlightColor, 0.25) : Qt.alpha(Kirigami.Theme.textColor, 0.06)
+                            border.width: hover.hovered ? 2 : 0
+                            border.color: Kirigami.Theme.highlightColor
+
+                            HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+                            // MouseArea (not TapHandler) so the press is taken here and
+                            // doesn't fall through to the "click outside = close" areas below
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton
+                                onClicked: root.choose(card.win)
+                            }
+
+                            Row {
+                                id: captionRow
+                                x: Kirigami.Units.largeSpacing
+                                y: Kirigami.Units.largeSpacing
+                                width: parent.width - 2 * Kirigami.Units.largeSpacing
+                                spacing: Kirigami.Units.smallSpacing
+                                Kirigami.Icon {
+                                    source: card.win ? card.win.icon : ""
+                                    width: Kirigami.Units.iconSizes.small
+                                    height: width
+                                }
+                                Text {
+                                    width: parent.width - Kirigami.Units.iconSizes.small - parent.spacing
+                                    text: card.win ? card.win.caption : ""
+                                    color: Kirigami.Theme.textColor
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Item {
+                                id: thumbBox
+                                x: Kirigami.Units.largeSpacing
+                                anchors.top: captionRow.bottom
+                                anchors.topMargin: Kirigami.Units.largeSpacing
+                                width: parent.width - 2 * Kirigami.Units.largeSpacing
+                                height: {
+                                    const g = card.win ? card.win.frameGeometry : null;
+                                    const ratio = (g && g.width > 0) ? g.height / g.width : 0.6;
+                                    return Math.min(width * Math.max(0.4, Math.min(ratio, 1.2)), Kirigami.Units.gridUnit * 14);
+                                }
+                                KWin.WindowThumbnail {
+                                    anchors.fill: parent
+                                    wId: card.win ? card.win.internalId : ""
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            }
+        }
+    }
+}

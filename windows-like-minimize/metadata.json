@@ -1,0 +1,19 @@
+{
+    "KPlugin": {
+        "Id": "windows-like-minimize",
+        "Name": "Windows-like Minimize",
+        "Description": "Meta+Down restores a maximized window first, then minimizes it (like Windows).",
+        "Version": "1.0",
+        "License": "MIT",
+        "EnabledByDefault": false,
+        "Authors": [
+            {
+                "Name": "Paulzgi"
+            }
+        ],
+        "Website": "https://github.com/Paulzgi/kwin-snap-assist",
+        "Icon": "preferences-system-windows-script-test"
+    },
+    "X-Plasma-API": "javascript",
+    "KPackageStructure": "KWin/Script"
+}

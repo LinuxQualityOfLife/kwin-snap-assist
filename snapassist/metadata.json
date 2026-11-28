@@ -1,0 +1,19 @@
+{
+    "KPlugin": {
+        "Id": "snapassist",
+        "Name": "Snap Assist",
+        "Description": "After snapping a window to the left or right half, pick another window to fill the other half (like Windows).",
+        "Icon": "preferences-system-windows-script-test",
+        "Version": "1.0",
+        "License": "MIT",
+        "EnabledByDefault": false,
+        "Authors": [
+            {
+                "Name": "Paulzgi"
+            }
+        ],
+        "Website": "https://github.com/Paulzgi/kwin-snap-assist"
+    },
+    "X-Plasma-API": "declarativescript",
+    "KPackageStructure": "KWin/Script"
+}
