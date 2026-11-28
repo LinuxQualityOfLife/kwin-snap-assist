@@ -411,18 +411,9 @@ Item {
                 anchors.top: parent.top
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.topMargin: Kirigami.Units.gridUnit
-                spacing: Kirigami.Units.largeSpacing
+                // Close by clicking outside a preview or pressing Esc; no extra button needed.
                 PC3.Label {
-                    anchors.verticalCenter: parent.verticalCenter
                     text: "Choose a window for this side"
-                }
-                PC3.Button {
-                    text: "Keep as is"
-                    icon.name: "dialog-cancel"
-                    onClicked: overlay.close()
-                    PC3.ToolTip.text: "Close without choosing (Esc)"
-                    PC3.ToolTip.visible: hovered
-                    PC3.ToolTip.delay: Kirigami.Units.toolTipDelay
                 }
             }
 
