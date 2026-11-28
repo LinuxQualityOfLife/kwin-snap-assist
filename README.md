@@ -17,7 +17,11 @@ Snap a window to a **half** or a **quarter** of the screen, by dragging it to an
 - **Click anywhere else**, press **Keep as is**, or press **Esc** to close the picker and leave everything as it is.
 - The picker also closes by itself if the first snapped window is moved, resized, maximized or minimized.
 
-Only windows on the same monitor and virtual desktop are shown, minimized ones included.
+By default only windows on the same monitor and virtual desktop are shown, minimized ones included.
+
+**Settings:** under **System Settings → Window Management → KWin Scripts**, click the configure button next to
+*Snap Assist*. **From all screens** also offers windows from your other monitors (labelled with the screen name);
+a picked window is moved to the monitor where you snapped. Changes apply right away.
 
 ## Windows-like Minimize
 
@@ -53,7 +57,7 @@ To remove both scripts:
 ```
 
 This stops both scripts in the running KWin and deletes their files. It also removes their settings in
-`kwinrc` and their shortcuts (`Esc` for the picker, `Meta+↓`). If `--windows-shortcuts` was used, every shortcut it
+`kwinrc` (including the Snap Assist settings) and their shortcuts (`Esc` for the picker, `Meta+↓`). If `--windows-shortcuts` was used, every shortcut it
 changed goes back to the value it had before. `--windows-shortcuts` records those values in
 `~/.local/share/kwin-snap-assist/shortcuts.state`. A shortcut you changed yourself afterwards is left alone, and a plain
 install never touches your shortcuts. Only the cloned repo is left.

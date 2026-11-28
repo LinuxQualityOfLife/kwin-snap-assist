@@ -11,6 +11,8 @@ REPO="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 SCRIPTS=(snapassist windows-like-minimize)
 # Global shortcuts the scripts register themselves (component "kwin").
 SCRIPT_SHORTCUTS=("Snap Assist Close" "WindowsLikeMinimize")
+# Settings from System Settings -> KWin Scripts -> configure, stored in kwinrc [Script-<id>].
+SCRIPT_SETTINGS=("snapassist:AllScreens")
 
 # Shortcuts changed by --windows-shortcuts are recorded here, with their previous
 # value, so uninstall can restore exactly those (and only if still unchanged).
@@ -141,6 +143,12 @@ case "${1:-}" in
                 kpt --remove "$s" ||
                     warn "Could not remove $s (files remain in ${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/)."
             fi
+        done
+
+        # Remove the scripts' settings (an empty [Script-<id>] group disappears with them).
+        for entry in "${SCRIPT_SETTINGS[@]}"; do
+            kwriteconfig6 --file kwinrc --group "Script-${entry%%:*}" --key "${entry#*:}" --delete ||
+                warn "Could not remove the setting ${entry#*:} from kwinrc."
         done
 
         # Remove the scripts' own shortcuts (Esc for the picker, Meta+Down).

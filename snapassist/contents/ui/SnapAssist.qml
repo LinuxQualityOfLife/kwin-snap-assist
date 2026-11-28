@@ -5,7 +5,7 @@
 import QtQuick
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
-import org.kde.kwin as KWin
+import org.kde.kwin as KWinC   // not "KWin": that name is the script engine's global (readConfig etc.)
 import org.kde.plasma.components as PC3
 
 Item {
@@ -19,7 +19,7 @@ Item {
     property bool chainPending: false // after a pick, look for the next free zone
     property var windowList: []
 
-    readonly property int maximizeArea: (KWin.Workspace.MaximizeArea !== undefined) ? KWin.Workspace.MaximizeArea : 2
+    readonly property int maximizeArea: (KWinC.Workspace.MaximizeArea !== undefined) ? KWinC.Workspace.MaximizeArea : 2
     readonly property int tolerance: 40
 
     // The screen is split into four cells; halves cover two of them.
@@ -54,7 +54,7 @@ Item {
     // Which zone a window currently fills exactly, or "".
     function zoneOf(w) {
         if (!w || w.fullScreen || w.minimized) return "";
-        const a = KWin.Workspace.clientArea(maximizeArea, w);
+        const a = KWinC.Workspace.clientArea(maximizeArea, w);
         // Prefer the tile KWin assigned: a slow client may not have resized yet.
         const g = w.tile ? w.tile.absoluteGeometry : w.frameGeometry;
         for (const z in zoneCells) {
@@ -70,19 +70,31 @@ Item {
         if (w.onAllDesktops) return true;
         const ds = w.desktops || [];
         for (let i = 0; i < ds.length; ++i)
-            if (ds[i] === KWin.Workspace.currentDesktop) return true;
+            if (ds[i] === KWinC.Workspace.currentDesktop) return true;
         return false;
     }
 
-    function relevant(w) {
+    // A normal window on the current desktop, on any screen.
+    function pickable(w) {
         return w && w.normalWindow && !w.skipTaskbar && !w.skipSwitcher &&
-               w.caption !== "Snap Assist" && w.output === snapped.output && onCurrentDesktop(w);
+               w.caption !== "Snap Assist" && onCurrentDesktop(w);
+    }
+
+    // A window on the snapped window's screen (counts for the layout there).
+    function relevant(w) {
+        return pickable(w) && w.output === snapped.output;
+    }
+
+    // Setting from System Settings -> KWin Scripts -> Snap Assist (configure).
+    // Read on every use, so a change applies without restarting the script.
+    function allScreens() {
+        try { return KWin.readConfig("AllScreens", false) === true; } catch (e) { return false; }
     }
 
     // Cells already covered by snapped windows on this screen/desktop.
     function occupiedCells() {
         const occ = {};
-        for (const w of KWin.Workspace.stackingOrder) {
+        for (const w of KWinC.Workspace.stackingOrder) {
             if (!relevant(w) && w !== snapped) continue;
             const z = zoneOf(w);
             if (z) for (const c of zoneCells[z]) occ[c] = true;
@@ -104,14 +116,20 @@ Item {
         return "";
     }
 
-    // Windows to offer: everything on this screen that isn't already part of the layout.
+    // Windows to offer: everything on this screen that isn't already part of the
+    // layout; with "all screens" on, also every window on the other screens.
     function candidates() {
         const list = [];
-        const order = KWin.Workspace.stackingOrder;
+        const all = allScreens();
+        const order = KWinC.Workspace.stackingOrder;
         for (let i = order.length - 1; i >= 0; --i) {   // topmost first
             const w = order[i];
-            if (w === snapped || !relevant(w)) continue;
-            if (zoneOf(w) !== "") continue;
+            if (w === snapped || !pickable(w)) continue;
+            if (w.output === snapped.output) {
+                if (zoneOf(w) !== "") continue;      // already part of this layout
+            } else if (!all) {
+                continue;
+            }
             list.push(w);
         }
         return list;
@@ -124,13 +142,13 @@ Item {
         try { c = candidates(); } catch (e) { console.warn("SNAPASSIST candidates error", e); }
         if (c.length === 0) return;
         windowList = c;
-        targetRect = zoneRect(target, KWin.Workspace.clientArea(maximizeArea, snapped));
+        targetRect = zoneRect(target, KWinC.Workspace.clientArea(maximizeArea, snapped));
         try { overlay.open(); } catch (e) { console.warn("SNAPASSIST open error", e); }
     }
 
     function check() {
         if (suppress) return;
-        const w = KWin.Workspace.activeWindow;
+        const w = KWinC.Workspace.activeWindow;
         if (!w || !w.normalWindow) return;
         if (w.move || w.resize) return;          // still dragging
         const z = zoneOf(w);
@@ -158,20 +176,20 @@ Item {
             if (w.minimized) w.minimized = false;
             // Bring the window to the snapped window's monitor first, so KWin's
             // quick tile (which works on the window's current screen) tiles it there.
-            if (w.output !== chosenOutput) KWin.Workspace.sendClientToScreen(w, chosenOutput);
+            if (w.output !== chosenOutput) KWinC.Workspace.sendClientToScreen(w, chosenOutput);
             // Clear any old tile: otherwise KWin combines it with the new zone
             // (e.g. a top-tiled window picked for the right half becomes top-right),
             // or moves an already right-tiled window to the next monitor.
             if (w.tile) w.tile = null;
-            KWin.Workspace.activeWindow = w;
-            if (KWin.Workspace.activeWindow === w) {
+            KWinC.Workspace.activeWindow = w;
+            if (KWinC.Workspace.activeWindow === w) {
                 const slot = {
                     left: "slotWindowQuickTileLeft", right: "slotWindowQuickTileRight",
                     top: "slotWindowQuickTileTop", bottom: "slotWindowQuickTileBottom",
                     tl: "slotWindowQuickTileTopLeft", tr: "slotWindowQuickTileTopRight",
                     bl: "slotWindowQuickTileBottomLeft", br: "slotWindowQuickTileBottomRight"
                 }[target];
-                KWin.Workspace[slot]();
+                KWinC.Workspace[slot]();
             }
             stopIfTiled();     // quick tile is usually applied right away
         } catch (e) {
@@ -205,7 +223,7 @@ Item {
         chosen = null;
         if (!w || w.deleted) return;
         try {
-            if (w.output !== chosenOutput) KWin.Workspace.sendClientToScreen(w, chosenOutput);
+            if (w.output !== chosenOutput) KWinC.Workspace.sendClientToScreen(w, chosenOutput);
             const r = chosenRect;
             if (!hasTargetTile(w)) {
                 // Drop the wrong tile so KWin doesn't keep acting on it, then place directly.
@@ -243,7 +261,7 @@ Item {
 
     // Watch the active window (the one being dragged / snapped with Meta+Arrow)
     Connections {
-        target: KWin.Workspace.activeWindow
+        target: KWinC.Workspace.activeWindow
         ignoreUnknownSignals: true
         function onQuickTileModeChanged() { checkTimer.restart(); }
         function onTileChanged() { checkTimer.restart(); }
@@ -264,7 +282,7 @@ Item {
     }
 
     Connections {
-        target: KWin.Workspace
+        target: KWinC.Workspace
         function onCurrentDesktopChanged() { overlay.close(); }
         function onWindowActivated(w) {
             if (overlay.visible && !openGuard.running && w && w.normalWindow && w.caption !== "Snap Assist")
@@ -276,7 +294,7 @@ Item {
     // shortcut that only exists (and grabs Esc) while the picker is visible.
     Loader {
         active: overlay.visible
-        sourceComponent: KWin.ShortcutHandler {
+        sourceComponent: KWinC.ShortcutHandler {
             name: "Snap Assist Close"
             text: "Snap Assist: close picker"
             sequence: "Escape"
@@ -311,7 +329,7 @@ Item {
         }
 
         function open() {
-            fullRect = KWin.Workspace.clientArea(4 /* FullScreenArea */, root.snapped);
+            fullRect = KWinC.Workspace.clientArea(4 /* FullScreenArea */, root.snapped);
             pickerRect = Qt.rect(root.targetRect.x - fullRect.x, root.targetRect.y - fullRect.y,
                                  root.targetRect.width, root.targetRect.height);
             place();
@@ -456,7 +474,9 @@ Item {
                                 }
                                 Text {
                                     width: parent.width - Kirigami.Units.iconSizes.small - parent.spacing
-                                    text: card.win ? card.win.caption : ""
+                                    // Windows from another screen get its name, e.g. "Firefox — HDMI-A-1"
+                                    text: !card.win ? "" : (card.win.output !== root.snapped.output && card.win.output
+                                          ? card.win.caption + " — " + card.win.output.name : card.win.caption)
                                     color: Kirigami.Theme.textColor
                                     elide: Text.ElideRight
                                 }
@@ -473,7 +493,7 @@ Item {
                                     const ratio = (g && g.width > 0) ? g.height / g.width : 0.6;
                                     return Math.min(width * Math.max(0.4, Math.min(ratio, 1.2)), Kirigami.Units.gridUnit * 14);
                                 }
-                                KWin.WindowThumbnail {
+                                KWinC.WindowThumbnail {
                                     anchors.fill: parent
                                     wId: card.win ? card.win.internalId : ""
                                 }
