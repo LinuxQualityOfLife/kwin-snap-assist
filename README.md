@@ -53,8 +53,10 @@ To remove both scripts:
 ```
 
 This stops both scripts in the running KWin and deletes their files. It also removes their settings in
-`kwinrc` and their shortcuts (`Esc` for the picker, `Meta+↓`). If `--windows-shortcuts` was used, it puts
-`Meta+↑` / `Meta+↓` back on "Quick Tile Top/Bottom", like a default Plasma. Only the cloned repo is left.
+`kwinrc` and their shortcuts (`Esc` for the picker, `Meta+↓`). If `--windows-shortcuts` was used, every shortcut it
+changed goes back to the value it had before. `--windows-shortcuts` records those values in
+`~/.local/share/kwin-snap-assist/shortcuts.state`. A shortcut you changed yourself afterwards is left alone, and a plain
+install never touches your shortcuts. Only the cloned repo is left.
 
 You can also turn each script on or off under **System Settings → Window Management → KWin Scripts**.
 
