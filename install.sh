@@ -6,7 +6,8 @@
 #   ./install.sh --uninstall         disable and remove both scripts
 set -euo pipefail
 
-REPO="$(cd "$(dirname "$0")" && pwd)"
+# CDPATH cleared: with it set, `cd` echoes the directory and REPO would hold it twice.
+REPO="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 SCRIPTS=(snapassist windows-like-minimize)
 
 # Run kpackagetool6 from outside the repo: given a bare name it would otherwise
@@ -28,11 +29,20 @@ reload_kwin() {
 
 case "${1:-}" in
     --uninstall)
+        # Keep going if one removal fails, so the other script is still removed
+        # and KWin is reloaded; report the failure at the end.
+        failed=()
         for s in "${SCRIPTS[@]}"; do
             kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" false
-            if is_installed "$s"; then kpt --remove "$s"; fi
+            if is_installed "$s"; then
+                kpt --remove "$s" || failed+=("$s")
+            fi
         done
-        reload_kwin
+        reload_kwin || true
+        if (( ${#failed[@]} )); then
+            echo "Could not remove: ${failed[*]} (disabled, but files remain in ~/.local/share/kwin/scripts/)." >&2
+            exit 1
+        fi
         echo "Removed. You may want to restore Meta+Up/Down in System Settings -> Shortcuts -> KWin."
         exit 0
         ;;
