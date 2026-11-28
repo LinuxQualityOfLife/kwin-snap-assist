@@ -55,7 +55,8 @@ Item {
     function zoneOf(w) {
         if (!w || w.fullScreen || w.minimized) return "";
         const a = KWin.Workspace.clientArea(maximizeArea, w);
-        const g = w.frameGeometry;
+        // Prefer the tile KWin assigned: a slow client may not have resized yet.
+        const g = w.tile ? w.tile.absoluteGeometry : w.frameGeometry;
         for (const z in zoneCells) {
             const r = zoneRect(z, a);
             if (Math.abs(g.x - r.x) <= tolerance && Math.abs(g.y - r.y) <= tolerance &&
@@ -139,25 +140,99 @@ Item {
         offerNext();
     }
 
+    property var chosen: null
+    property var chosenOutput: null
+    property rect chosenRect: Qt.rect(0, 0, 0, 0)
+
     function choose(w) {
         overlay.close();
         suppress = true;
-        if (w.minimized) w.minimized = false;
-        KWin.Workspace.activeWindow = w;
-        const slot = {
-            left: "slotWindowQuickTileLeft", right: "slotWindowQuickTileRight",
-            top: "slotWindowQuickTileTop", bottom: "slotWindowQuickTileBottom",
-            tl: "slotWindowQuickTileTopLeft", tr: "slotWindowQuickTileTopRight",
-            bl: "slotWindowQuickTileBottomLeft", br: "slotWindowQuickTileBottomRight"
-        }[target];
-        KWin.Workspace[slot]();
+        chosen = w;
+        chosenOutput = snapped.output;
+        chosenRect = targetRect;
         chainPending = true;
+        // Start the timers first, so the picker is re-enabled even if a call below throws.
+        verifyTimer.restart();
         suppressTimer.restart();
+        try {
+            if (w.minimized) w.minimized = false;
+            // Bring the window to the snapped window's monitor first, so KWin's
+            // quick tile (which works on the window's current screen) tiles it there.
+            if (w.output !== chosenOutput) KWin.Workspace.sendClientToScreen(w, chosenOutput);
+            // Clear any old tile: otherwise KWin combines it with the new zone
+            // (e.g. a top-tiled window picked for the right half becomes top-right),
+            // or moves an already right-tiled window to the next monitor.
+            if (w.tile) w.tile = null;
+            KWin.Workspace.activeWindow = w;
+            if (KWin.Workspace.activeWindow === w) {
+                const slot = {
+                    left: "slotWindowQuickTileLeft", right: "slotWindowQuickTileRight",
+                    top: "slotWindowQuickTileTop", bottom: "slotWindowQuickTileBottom",
+                    tl: "slotWindowQuickTileTopLeft", tr: "slotWindowQuickTileTopRight",
+                    bl: "slotWindowQuickTileBottomLeft", br: "slotWindowQuickTileBottomRight"
+                }[target];
+                KWin.Workspace[slot]();
+            }
+            stopIfTiled();     // quick tile is usually applied right away
+        } catch (e) {
+            console.warn("SNAPASSIST choose error", e);
+        }
+    }
+
+    function near(a, b) {
+        return a && b && Math.abs(a.x - b.x) <= tolerance && Math.abs(a.y - b.y) <= tolerance &&
+               Math.abs(a.width - b.width) <= tolerance && Math.abs(a.height - b.height) <= tolerance;
+    }
+
+    function hasTargetTile(w) {
+        return w && w.tile && w.output === chosenOutput && near(w.tile.absoluteGeometry, chosenRect);
+    }
+
+    // Once KWin has given the window the intended tile, the snap worked: stop the
+    // safety net. The client may still be resizing (slow Wayland redraw), and any
+    // later tiling command by the user must win over our check.
+    function stopIfTiled() {
+        if (chosen && hasTargetTile(chosen)) {
+            chosen = null;
+            verifyTimer.stop();
+        }
+    }
+
+    // Safety net, only if the intended tile was never assigned (activation failed,
+    // or quick tile sent the window to another screen): put the window there directly.
+    function verifyChoice() {
+        const w = chosen;
+        chosen = null;
+        if (!w || w.deleted) return;
+        try {
+            if (w.output !== chosenOutput) KWin.Workspace.sendClientToScreen(w, chosenOutput);
+            const r = chosenRect;
+            if (!hasTargetTile(w)) {
+                // Drop the wrong tile so KWin doesn't keep acting on it, then place directly.
+                if (w.tile) w.tile = null;
+                if (!near(w.frameGeometry, r)) {
+                    if (w.maximizeMode !== undefined && w.maximizeMode !== 0) w.setMaximize(false, false);
+                    w.frameGeometry = r;
+                }
+            }
+            // No activeWindow change here: the user may already have moved on.
+        } catch (e) {
+            console.warn("SNAPASSIST verify error", e);
+        }
     }
 
     Timer { id: checkTimer; interval: 250; onTriggered: root.check() }
     Timer { id: openGuard; interval: 400 }
     Timer { id: focusTimer; interval: 150; onTriggered: overlay.focusOverlay() }
+    // Watch the picked window until the snap is confirmed or the user takes over.
+    Connections {
+        target: root.chosen
+        ignoreUnknownSignals: true
+        function onTileChanged() { root.stopIfTiled(); }
+        function onInteractiveMoveResizeStarted() { root.chosen = null; verifyTimer.stop(); }
+    }
+
+    Timer { id: verifyTimer; interval: 350; onTriggered: root.verifyChoice() }
     Timer {
         id: suppressTimer; interval: 800
         onTriggered: {
@@ -219,13 +294,31 @@ Item {
 
         property rect pickerRect: Qt.rect(0, 0, 0, 0)
 
+        property rect fullRect: Qt.rect(0, 0, 0, 0)
+
+        // Pin the overlay to the snapped window's monitor. Setting only x/y is not
+        // enough on Wayland: Qt may otherwise put a new window on a default screen.
+        function place() {
+            const f = fullRect;
+            const screens = Qt.application.screens;
+            for (let i = 0; i < screens.length; ++i) {
+                if (screens[i].virtualX === f.x && screens[i].virtualY === f.y) {
+                    if (screen !== screens[i]) screen = screens[i];
+                    break;
+                }
+            }
+            x = f.x; y = f.y; width = f.width; height = f.height;
+        }
+
         function open() {
-            const full = KWin.Workspace.clientArea(4 /* FullScreenArea */, root.snapped);
-            x = full.x; y = full.y; width = full.width; height = full.height;
-            pickerRect = Qt.rect(root.targetRect.x - full.x, root.targetRect.y - full.y,
+            fullRect = KWin.Workspace.clientArea(4 /* FullScreenArea */, root.snapped);
+            pickerRect = Qt.rect(root.targetRect.x - fullRect.x, root.targetRect.y - fullRect.y,
                                  root.targetRect.width, root.targetRect.height);
+            place();
             openGuard.restart();
             show();
+            place();           // again after show, in case it was moved on mapping
+            placeTimer.restart();
             raise();
             requestActivate();
             content.forceActiveFocus();
@@ -237,6 +330,8 @@ Item {
             requestActivate();
             content.forceActiveFocus();
         }
+        Timer { id: placeTimer; interval: 100; onTriggered: if (overlay.visible && (overlay.x !== overlay.fullRect.x || overlay.y !== overlay.fullRect.y)) overlay.place() }
+
         function close() { if (visible) hide(); root.windowList = []; }
 
         onActiveChanged: if (!active && visible && !openGuard.running) close()

@@ -6,8 +6,15 @@
 #   ./install.sh --uninstall         disable and remove both scripts
 set -euo pipefail
 
-cd "$(dirname "$0")"
+# CDPATH cleared: with it set, `cd` echoes the directory and REPO would hold it twice.
+REPO="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 SCRIPTS=(snapassist windows-like-minimize)
+
+# Run kpackagetool6 from outside the repo: given a bare name it would otherwise
+# resolve ./snapassist etc. to the local folders here (issue #1).
+kpt() { (cd / && kpackagetool6 --type KWin/Script "$@"); }
+
+is_installed() { kpt --list 2>/dev/null | grep -qx "$1"; }
 
 kglobalaccel_set() { # component action-id friendly-name keys-variant
     gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
@@ -22,11 +29,25 @@ reload_kwin() {
 
 case "${1:-}" in
     --uninstall)
+        # Keep going if one removal fails, so the other script is still removed
+        # and KWin is reloaded; report the failure at the end.
+        failed=()
         for s in "${SCRIPTS[@]}"; do
             kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" false
-            kpackagetool6 --type KWin/Script --remove "$s" 2>/dev/null || true
+            if is_installed "$s"; then
+                kpt --remove "$s" || failed+=("$s")
+            fi
         done
-        reload_kwin
+        status=0
+        if (( ${#failed[@]} )); then
+            echo "Could not remove: ${failed[*]} (disabled, but files remain in ${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/)." >&2
+            status=1
+        fi
+        if ! reload_kwin; then
+            echo "Could not ask KWin to reload; the scripts may keep running until you log out and back in." >&2
+            status=1
+        fi
+        (( status == 0 )) || exit "$status"
         echo "Removed. You may want to restore Meta+Up/Down in System Settings -> Shortcuts -> KWin."
         exit 0
         ;;
@@ -35,10 +56,10 @@ case "${1:-}" in
 esac
 
 for s in "${SCRIPTS[@]}"; do
-    if kpackagetool6 --type KWin/Script --show "$s" >/dev/null 2>&1; then
-        kpackagetool6 --type KWin/Script --upgrade "$s"
+    if is_installed "$s"; then
+        kpt --upgrade "$REPO/$s"
     else
-        kpackagetool6 --type KWin/Script --install "$s"
+        kpt --install "$REPO/$s"
     fi
     kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" true
 done
