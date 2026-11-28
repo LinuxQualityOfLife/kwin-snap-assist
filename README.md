@@ -4,12 +4,18 @@ Windows-style window snapping for **KDE Plasma 6** (KWin, Wayland), as two small
 
 ## Snap Assist
 
-Snap a window to the left or right half of the screen, by dragging it to the edge or with
-`Meta+←` / `Meta+→`. The empty half then shows live previews of your other windows.
+Snap a window to a **half** or a **quarter** of the screen, by dragging it to an edge or corner or with
+`Meta+←` / `Meta+→`. The next empty area then shows live previews of your other windows.
 
-- **Click a preview** and that window snaps into the empty half.
+- **Click a preview** and that window snaps into that area. If there is still free space, the picker
+  moves on to the next empty area until the screen is full.
+- **Halves:** snap a window left and the picker fills the right half (and the other way round).
+- **Quarters:** snap a window into a corner and the picker fills the remaining three quarters one by one:
+  first the one beside it, then the one above or below it, then the diagonal one. The result is a 4-way split.
+- Windows that already fill a half or quarter count as part of the layout. They aren't offered again, and the
+  space they cover is skipped.
 - **Click anywhere else**, press **Keep as is**, or press **Esc** to close the picker and leave everything as it is.
-- The picker also closes by itself if the snapped window is moved, resized, maximized or minimized.
+- The picker also closes by itself if the first snapped window is moved, resized, maximized or minimized.
 
 Only windows on the same monitor and virtual desktop are shown, minimized ones included.
 
