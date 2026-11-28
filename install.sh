@@ -20,11 +20,18 @@ STATE="$STATE_DIR/shortcuts.state"   # lines: action<TAB>friendly name<TAB>previ
 # Key codes (Qt::META | Qt::Key_...)
 META_UP=285212691
 
+NO_KWIN_HINT="Can't reach KWin on the session D-Bus. Run this from a terminal inside your Plasma session (not over SSH or as another user)."
+
 # Run kpackagetool6 from outside the repo: given a bare name it would otherwise
 # resolve ./snapassist etc. to the local folders here (issue #1).
 kpt() { (cd / && kpackagetool6 --type KWin/Script "$@"); }
 
 is_installed() { kpt --list 2>/dev/null | grep -qx "$1"; }
+
+kwin_reachable() {
+    gdbus call --session --dest org.kde.KWin --object-path /KWin \
+        --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1
+}
 
 kglobalaccel() { # method args...
     gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
@@ -44,6 +51,21 @@ set_keys() { # action friendly keys-variant
 # Normalise for comparison: "[([285212691, 0, 0, 0],)]" == "[([285212691],)]", "@a(ai) []" == "[]".
 norm() { sed -e 's/@a(ai) //' -e 's/, 0//g' -e 's/ //g' <<<"$1"; }
 
+# Set keys and check KDE really applied them: kglobalaccel silently ignores a key
+# that another action still holds.
+set_keys_checked() { # action friendly keys
+    set_keys "$1" "$2" "$3" 2>/dev/null &&
+        [[ "$(norm "$(get_keys "$1" "$2" 2>/dev/null)")" == "$(norm "$3")" ]]
+}
+
+# Other actions (any component) that already use this key, as "Friendly name (component)" lines.
+key_users() { # keycode action-to-ignore
+    kglobalaccel globalShortcutsByKey "([$1],)" "(0,)" 2>/dev/null |
+        grep -oE "\('[^']*', '[^']*', '[^']*', '[^']*'" |
+        sed -E "s/^\('([^']*)', '([^']*)', '([^']*)', '([^']*)'/\3\t\1\t\2 (\4)/" |
+        awk -F'\t' -v me="$2" '!($1 == "kwin" && $2 == me) { print $3 }'
+}
+
 scripting() { # method args...
     gdbus call --session --dest org.kde.KWin --object-path /Scripting \
         --method "org.kde.kwin.Scripting.$1" "${@:2}"
@@ -54,32 +76,50 @@ reload_kwin() {
         --method org.kde.KWin.reconfigure >/dev/null
 }
 
+# Replace the state file atomically (temp file + rename); an empty content deletes it.
+write_state() { # content
+    if [[ -z "$1" ]]; then
+        rm -f -- "$STATE" 2>/dev/null || return 1
+        rmdir "$STATE_DIR" 2>/dev/null || true
+        return 0
+    fi
+    local tmp="$STATE.tmp.$$"
+    { mkdir -p "$STATE_DIR" && printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$STATE"; } 2>/dev/null ||
+        { rm -f "$tmp" 2>/dev/null; return 1; }
+}
+
 # Set a shortcut and record its previous value (the first recorded previous value
 # is kept, so repeated installs still restore the original binding).
-change_shortcut() { # action friendly new-keys
-    local cur prev existing="" tmp
-    cur="$(get_keys "$1" "$2")"
+# Returns 0 = changed (or already as wanted), 1 = state file unusable (stop), 2 = key in use / not applied.
+change_shortcut() { # action friendly new-keys [keycode]
+    local cur prev existing="" line others users
+    cur="$(get_keys "$1" "$2")" || return 1
     [[ "$(norm "$cur")" == "$(norm "$3")" ]] && return 0   # already as wanted: nothing to record
+    # KDE would happily bind the key to a second action; don't create such a clash.
+    if [[ -n "${4:-}" ]]; then
+        users="$(key_users "$4" "$1")"
+        if [[ -n "$users" ]]; then
+            echo "Not changing '$2': the key is already used by $(paste -sd, <<<"$users" | sed 's/,/, /g')." >&2
+            return 2
+        fi
+    fi
     if [[ -e "$STATE" ]]; then
-        existing="$(cat -- "$STATE")" || { echo "Could not read $STATE; not changing '$2'." >&2; return 1; }
+        existing="$(cat -- "$STATE")" || { echo "Could not read $STATE." >&2; return 1; }
     fi
-    prev="$cur"
-    local line
     line="$(grep "^$1"$'\t' <<<"$existing" | head -n1 || true)"
+    prev="$cur"
     [[ -n "$line" ]] && prev="$(cut -f3 <<<"$line")"   # keep the original binding from an earlier install
+    others="$(grep -v "^$1"$'\t' <<<"$existing" | grep -v '^$' || true)"
 
-    # Save the restore record first, atomically (temp file + rename). If saving
-    # fails, stop before touching the live shortcut, so nothing is lost (review of #7).
-    tmp="$STATE.tmp.$$"
-    if ! { mkdir -p "$STATE_DIR" &&
-           { grep -v "^$1"$'\t' <<<"$existing" | grep -v '^$' || true
-             printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$prev" "$3"; } > "$tmp" &&
-           mv -f "$tmp" "$STATE"; } 2>/dev/null; then
-        rm -f "$tmp" 2>/dev/null
-        echo "Could not save the previous value of '$2' to $STATE; not changing it." >&2
-        return 1
+    # Save the restore record first: if that fails, the live shortcut stays untouched.
+    write_state "$others${others:+$'\n'}$1"$'\t'"$2"$'\t'"$prev"$'\t'"$3" ||
+        { echo "Could not write $STATE." >&2; return 1; }
+    if ! set_keys_checked "$1" "$2" "$3"; then
+        # Not applied (key taken by another action): drop the record again, so
+        # uninstall doesn't think we changed this shortcut.
+        write_state "$existing" || echo "Warning: could not undo the record for '$2' in $STATE." >&2
+        return 2
     fi
-    set_keys "$1" "$2" "$3"
 }
 
 case "${1:-}" in
@@ -88,6 +128,7 @@ case "${1:-}" in
         # report what failed at the end.
         status=0
         warn() { echo "$*" >&2; status=1; }
+        kwin_reachable || warn "$NO_KWIN_HINT Files are removed anyway; KWin and shortcuts are left for a later run."
 
         for s in "${SCRIPTS[@]}"; do
             # KWin keeps running a loaded script even after its files are gone and
@@ -107,38 +148,40 @@ case "${1:-}" in
             kglobalaccel unregister "kwin" "$a" >/dev/null 2>&1 || warn "Could not remove the shortcut '$a'."
         done
 
-        # Undo only what --windows-shortcuts changed. Each record is dropped once
-        # restored; failed ones stay so a later uninstall can retry them.
+        # Undo only what --windows-shortcuts changed. Records that can't be restored
+        # yet stay in the file, so a later uninstall can retry them.
         if [[ -e "$STATE" ]]; then
-            # Read the whole backup first; if that fails, keep it and report it,
-            # instead of treating it as empty and deleting it (review of #7).
-            if ! records="$(tac -- "$STATE")"; then
+            # Read the whole backup first; if that fails, keep it instead of
+            # treating it as empty and deleting it.
+            if ! records="$(cat -- "$STATE")"; then
                 warn "Could not read $STATE; shortcuts were not restored and the file was kept."
             else
-                remaining=""
-                keep() { remaining="$(printf '%s\t%s\t%s\t%s' "$action" "$friendly" "$prev" "$ours")"$'\n'"$remaining"; }
-                while IFS=$'\t' read -r action friendly prev ours; do
-                    [[ -n "$action" ]] || continue
-                    if ! cur="$(get_keys "$action" "$friendly" 2>/dev/null)"; then
-                        warn "Could not read the shortcut '$friendly'; will retry on the next uninstall."
-                        keep
-                    elif [[ "$(norm "$cur")" != "$(norm "$ours")" ]]; then
-                        echo "Left '$friendly' as it is (it was changed after installing)."
-                    elif set_keys "$action" "$friendly" "$prev" 2>/dev/null &&
-                         [[ "$(norm "$(get_keys "$action" "$friendly" 2>/dev/null)")" == "$(norm "$prev")" ]]; then
-                        echo "Restored the shortcut '$friendly'."
-                    else
-                        warn "Could not restore the shortcut '$friendly'; will retry on the next uninstall."
-                        keep
-                    fi
-                done <<<"$records"   # newest first: Maximize frees Meta+Up before Quick Tile Top gets it back
-                if [[ -n "$remaining" ]]; then
-                    { printf '%s' "$remaining" > "$STATE.tmp.$$" && mv -f "$STATE.tmp.$$" "$STATE"; } 2>/dev/null ||
-                        { rm -f "$STATE.tmp.$$" 2>/dev/null; warn "Could not update $STATE; it still lists already restored shortcuts."; }
-                else
-                    rm -f -- "$STATE" 2>/dev/null || warn "Could not delete $STATE."
-                    rmdir "$STATE_DIR" 2>/dev/null || true
-                fi
+                mapfile -t pending < <(grep -v '^$' <<<"$records" || true)
+                # Several passes, so the order in the file doesn't matter: a key that is
+                # still taken (e.g. Meta+Up by Maximize) becomes free in an earlier pass.
+                for _ in 1 2 3 4 5; do
+                    (( ${#pending[@]} )) || break
+                    still=() progress=0
+                    for rec in "${pending[@]}"; do
+                        IFS=$'\t' read -r action friendly prev ours <<<"$rec"
+                        if ! cur="$(get_keys "$action" "$friendly" 2>/dev/null)"; then
+                            still+=("$rec")
+                        elif [[ "$(norm "$cur")" != "$(norm "$ours")" ]]; then
+                            echo "Left '$friendly' as it is (it was changed after installing)."; progress=1
+                        elif set_keys_checked "$action" "$friendly" "$prev"; then
+                            echo "Restored the shortcut '$friendly'."; progress=1
+                        else
+                            still+=("$rec")
+                        fi
+                    done
+                    pending=("${still[@]+"${still[@]}"}")
+                    (( progress )) || break
+                done
+                for rec in "${pending[@]+"${pending[@]}"}"; do
+                    warn "Could not restore the shortcut '$(cut -f2 <<<"$rec")'; will retry on the next uninstall."
+                done
+                write_state "$(printf '%s\n' "${pending[@]+"${pending[@]}"}" | grep -v '^$' || true)" ||
+                    warn "Could not update $STATE."
             fi
         fi
 
@@ -151,6 +194,12 @@ case "${1:-}" in
     *) echo "Unknown option: $1" >&2; exit 1 ;;
 esac
 
+# Everything below talks to KWin; check that first instead of failing halfway.
+if ! kwin_reachable; then
+    echo "$NO_KWIN_HINT Nothing was changed." >&2
+    exit 1
+fi
+
 for s in "${SCRIPTS[@]}"; do
     if is_installed "$s"; then
         kpt --upgrade "$REPO/$s"
@@ -160,14 +209,36 @@ for s in "${SCRIPTS[@]}"; do
     kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" true
 done
 
+status=0
 if [[ "${1:-}" == "--windows-shortcuts" ]]; then
     # Meta+Up / Meta+Down are "Quick Tile Top/Bottom" by default: free them,
     # put Maximize on Meta+Up, and leave Meta+Down to the Windows-like Minimize script.
-    change_shortcut "Window Quick Tile Top"    "Quick Tile Window to the Top"    "@a(ai) []"
-    change_shortcut "Window Quick Tile Bottom" "Quick Tile Window to the Bottom" "@a(ai) []"
-    change_shortcut "Window Minimize"          "Minimise Window"                 "@a(ai) []"
-    change_shortcut "Window Maximize"          "Maximise Window"                 "[([$META_UP],)]"
-    echo "Shortcuts: Meta+Up = Maximize, Meta+Down = restore / minimize."
+    changes=(
+        "Window Quick Tile Top|Quick Tile Window to the Top|@a(ai) []"
+        "Window Quick Tile Bottom|Quick Tile Window to the Bottom|@a(ai) []"
+        "Window Minimize|Minimise Window|@a(ai) []"
+        "Window Maximize|Maximise Window|[([$META_UP],)]|$META_UP"
+    )
+    done_list=() refused=() skipped=()
+    for c in "${changes[@]}"; do
+        IFS='|' read -r action friendly keys keycode <<<"$c"
+        if (( ${#skipped[@]} )); then skipped+=("$friendly"); continue; fi
+        rc=0; change_shortcut "$action" "$friendly" "$keys" "$keycode" || rc=$?
+        case $rc in
+            0) done_list+=("$friendly") ;;
+            2) refused+=("$friendly") ;;
+            *) skipped+=("$friendly") ;;   # state file unusable: don't change anything else
+        esac
+    done
+    (( ${#done_list[@]} )) && printf 'Shortcuts set: %s\n' "$(IFS=,; echo "${done_list[*]}" | sed 's/,/, /g')"
+    if (( ${#refused[@]} )); then
+        printf "Not changed (key already in use): %s\n" "$(IFS=,; echo "${refused[*]}" | sed 's/,/, /g')" >&2
+        status=1
+    fi
+    if (( ${#skipped[@]} )); then
+        printf 'Not changed, because the previous values could not be saved: %s\n' "$(IFS=,; echo "${skipped[*]}" | sed 's/,/, /g')" >&2
+        status=1
+    fi
 fi
 
 # Restart the scripts so an update takes effect now: KWin keeps running the
@@ -196,3 +267,4 @@ fi
 
 echo "Installed and running: ${SCRIPTS[*]}"
 echo "If Meta+Down does nothing, assign it to 'Windows-like Minimize' in System Settings -> Shortcuts -> KWin."
+exit "$status"
