@@ -7,6 +7,7 @@
 #include <input.h>
 #include <input_event.h>
 #include <keyboard_input.h>
+#include <wayland/display.h>
 #include <wayland_server.h>
 #include <workspace.h>
 
@@ -21,8 +22,8 @@ namespace KWin
 {
 namespace
 {
-// Replayed shortcuts go through KWin's regular shortcut filter. If no global
-// action is bound, the replay stops here so no synthetic key reaches an app.
+// Unhandled arrow taps may reach apps. The synthetic Page shortcuts are only
+// for KWin's global shortcut filter.
 class StopShortcutReplay : public InputEventFilter
 {
 public:
@@ -35,7 +36,7 @@ public:
 
     bool keyboardKey(KeyboardKeyEvent *event) override
     {
-        return event == m_replayedEvent;
+        return event == m_replayedEvent && (event->key == Qt::Key_PageUp || event->key == Qt::Key_PageDown);
     }
 
 private:
@@ -56,8 +57,8 @@ public:
             shortcut.timer.setSingleShot(true);
             shortcut.timer.setTimerType(Qt::PreciseTimer);
             connect(&shortcut.timer, &QTimer::timeout, this, [this, &shortcut] {
-                if (input()->modifiersRelevantForGlobalShortcuts() == Qt::MetaModifier) {
-                    resolve(shortcut, shortcut.pageKey);
+                if (shortcut.press && input()->modifiersRelevantForGlobalShortcuts() == Qt::MetaModifier) {
+                    resolve(shortcut, shortcut.pageKey, shortcut.press->timestamp + shortcut.timer.intervalAsDuration());
                 }
             });
         }
@@ -89,13 +90,17 @@ public:
         if (event == m_replayedEvent) {
             return false;
         }
-        if (event->state == KeyboardKeyState::Released && event->key == Qt::Key_Meta
-            && event->modifiersRelevantForGlobalShortcuts != Qt::MetaModifier) {
-            // The chord ends when either key is released.
+        const bool metaOnly = event->modifiersRelevantForGlobalShortcuts == Qt::MetaModifier;
+        if (!metaOnly) {
+            const bool metaReleased = event->state == KeyboardKeyState::Released && event->key == Qt::Key_Meta;
+            // End an interrupted hold before the new modifier reaches apps.
             for (auto &shortcut : m_shortcuts) {
-                resolveRelease(shortcut, event->timestamp);
+                if (metaReleased) {
+                    resolveRelease(shortcut, event->timestamp);
+                } else {
+                    resolve(shortcut, shortcut.arrowKey, event->timestamp);
+                }
             }
-            return false;
         }
 
         for (auto &shortcut : m_shortcuts) {
@@ -107,7 +112,7 @@ public:
                 return true;
             }
             if (event->key == shortcut.arrowKey && event->state == KeyboardKeyState::Pressed
-                && event->modifiersRelevantForGlobalShortcuts == Qt::MetaModifier && shortcutsAllowed()) {
+                && metaOnly && shortcutsAllowed()) {
                 shortcut.press = *event;
                 shortcut.resolved = false;
                 shortcut.timer.start(m_delay);
@@ -139,11 +144,11 @@ private:
             return;
         }
         const auto elapsed = time - shortcut.press->timestamp;
-        resolve(shortcut, elapsed >= std::chrono::milliseconds(shortcut.timer.interval())
-                    ? shortcut.pageKey : shortcut.arrowKey);
+        const auto key = elapsed >= shortcut.timer.intervalAsDuration() ? shortcut.pageKey : shortcut.arrowKey;
+        resolve(shortcut, key, time);
     }
 
-    void resolve(Shortcut &shortcut, Qt::Key key)
+    void resolve(Shortcut &shortcut, Qt::Key key, std::chrono::microseconds time)
     {
         if (!shortcut.press || shortcut.resolved) {
             return;
@@ -159,9 +164,12 @@ private:
         auto event = *shortcut.press;
         event.key = key;
         event.device = nullptr;
+        event.timestamp = time;
+        event.serial = waylandServer()->display()->nextSerial();
         QScopedValueRollback replay(m_replayedEvent, &event);
         input()->processFilters(&InputEventFilter::keyboardKey, &event);
         event.state = KeyboardKeyState::Released;
+        event.serial = waylandServer()->display()->nextSerial();
         input()->processFilters(&InputEventFilter::keyboardKey, &event);
     }
 
