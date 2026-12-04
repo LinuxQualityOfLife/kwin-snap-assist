@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Name": "Meta+Arrow Hold Shortcuts",
+        "Description": "Hold Meta+Up or Meta+Down to use the corresponding Meta+Page Up or Page Down shortcut.",
+        "Category": "Window Management",
+        "Icon": "preferences-desktop-keyboard",
+        "License": "MIT",
+        "EnabledByDefault": false
+    },
+    "X-KDE-ConfigModule": "kcm_metaarrowhold"
+}

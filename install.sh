@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: MIT
 # Install / update / remove the KWin scripts in this repo (KDE Plasma 6).
 #
-#   ./install.sh                     install or update both scripts and enable them
+#   ./install.sh                     install or update the two KWin scripts
 #   ./install.sh --windows-shortcuts also set Meta+Up = Maximize and free Meta+Down
+#   ./install.sh --hold-shortcuts     install only the optional Meta+Arrow hold effect
+#   ./install.sh --uninstall-hold-shortcuts remove only that effect
 #   ./install.sh --uninstall         stop and remove both scripts and everything they left behind
 set -euo pipefail
 
@@ -25,6 +27,9 @@ STATE="$STATE_DIR/shortcuts.state"   # lines: action<TAB>friendly name<TAB>previ
 KCM_DIR="$HOME/.local/lib/kwin-snap-assist"
 KCM_SO="$KCM_DIR/kcm_snapassist.so"
 SCRIPTS_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts"
+HOLD_ID=metaarrowhold
+HOLD_ROOT="$STATE_DIR/qt-plugins"
+HOLD_ENV="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-workspace/env/kwin-snap-assist-hold.sh"
 
 # Key codes (Qt::META | Qt::Key_...)
 META_UP=285212691
@@ -153,7 +158,51 @@ set_config_module() { # path metadata-file
     sed -i "s|\"X-KDE-ConfigModule\": \"[^\"]*\"|\"X-KDE-ConfigModule\": \"$v\"|" "$2"
 }
 
+install_hold_shortcuts() {
+    local build="$REPO/build/hold-shortcuts"
+    cmake -S "$REPO/hold-shortcuts" -B "$build" -DCMAKE_BUILD_TYPE=Release "$@"
+    cmake --build "$build"
+    cmake --install "$build" --prefix "$STATE_DIR"
+
+    mkdir -p -- "$(dirname -- "$HOLD_ENV")"
+    cat > "$HOLD_ENV" <<'EOF'
+# Find the per-user Meta+Arrow effect and its settings module.
+snap_assist_plugins="${XDG_DATA_HOME:-$HOME/.local/share}/kwin-snap-assist/qt-plugins"
+case ":${QT_PLUGIN_PATH:-}:" in
+    *":$snap_assist_plugins:"*) ;;
+    *) export QT_PLUGIN_PATH="$snap_assist_plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}" ;;
+esac
+unset snap_assist_plugins
+EOF
+    echo "Installed Meta+Arrow Hold Shortcuts. Save your work, then log out and back in."
+    echo "Enable the effect and set the hold delay in System Settings -> Desktop Effects."
+}
+
+remove_hold_shortcuts() {
+    if [[ -f "$HOLD_ENV" || -f "$HOLD_ROOT/kwin/effects/plugins/$HOLD_ID.so" || -f "$HOLD_ROOT/kwin/effects/configs/kcm_$HOLD_ID.so" ]]; then
+        if kwin_reachable; then
+            gdbus call --session --dest org.kde.KWin --object-path /Effects \
+                --method org.kde.kwin.Effects.unloadEffect "$HOLD_ID" >/dev/null || return 1
+        fi
+        kwriteconfig6 --file kwinrc --group Plugins --key "${HOLD_ID}Enabled" --delete || return 1
+        kwriteconfig6 --file kwinrc --group Effect-MetaArrowHold --key HoldDelay --delete || return 1
+        rm -f -- "$HOLD_ENV" "$HOLD_ROOT/kwin/effects/plugins/$HOLD_ID.so" \
+            "$HOLD_ROOT/kwin/effects/configs/kcm_$HOLD_ID.so" || return 1
+        rmdir "$HOLD_ROOT/kwin/effects/plugins" "$HOLD_ROOT/kwin/effects/configs" \
+            "$HOLD_ROOT/kwin/effects" "$HOLD_ROOT/kwin" "$HOLD_ROOT" "$STATE_DIR" 2>/dev/null || true
+    fi
+}
+
 case "${1:-}" in
+    --hold-shortcuts)
+        install_hold_shortcuts "${@:2}"
+        exit 0
+        ;;
+    --uninstall-hold-shortcuts)
+        remove_hold_shortcuts
+        echo "Removed Meta+Arrow Hold Shortcuts."
+        exit 0
+        ;;
     --uninstall)
         # Keep going if a step fails, so everything else is still cleaned up;
         # report what failed at the end.
@@ -229,6 +278,7 @@ case "${1:-}" in
         fi
 
         reload_kwin 2>/dev/null || warn "Could not ask KWin to reload its configuration."
+        remove_hold_shortcuts || warn "Could not remove Meta+Arrow Hold Shortcuts."
         (( status == 0 )) || exit "$status"
         echo "Removed Snap Assist and Windows-like Minimize."
         exit 0
@@ -243,13 +293,20 @@ if ! kwin_reachable; then
     exit 1
 fi
 
+enabled_scripts=()
 for s in "${SCRIPTS[@]}"; do
     if is_installed "$s"; then
         kpt --upgrade "$REPO/$s"
     else
         kpt --install "$REPO/$s"
+        # Respect an existing explicit setting even if the package was removed.
+        if [[ -z "$(kreadconfig6 --file kwinrc --group Plugins --key "${s}Enabled")" ]]; then
+            kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" true
+        fi
     fi
-    kwriteconfig6 --file kwinrc --group Plugins --key "${s}Enabled" true
+    if [[ "$(kreadconfig6 --file kwinrc --group Plugins --key "${s}Enabled" --type bool)" == true ]]; then
+        enabled_scripts+=("$s")
+    fi
 done
 
 # Settings page: use the built module (screen dropdown) if possible, else the simple form.
@@ -308,11 +365,11 @@ reload_kwin
 
 # Right after KWin starts, KPackage may still serve a stale plugin list (cached for
 # ~20 s), so Scripting.start can succeed without loading the new scripts. Retry.
-missing=("${SCRIPTS[@]}")
+missing=("${enabled_scripts[@]}")
 for _ in $(seq 1 15); do
     scripting start >/dev/null
     missing=()
-    for s in "${SCRIPTS[@]}"; do
+    for s in "${enabled_scripts[@]}"; do
         [[ "$(scripting isScriptLoaded "$s")" == "(true,)" ]] || missing+=("$s")
     done
     (( ${#missing[@]} == 0 )) && break
@@ -323,6 +380,8 @@ if (( ${#missing[@]} )); then
     exit 1
 fi
 
-echo "Installed and running: ${SCRIPTS[*]}"
-echo "If Meta+Down does nothing, assign it to 'Windows-like Minimize' in System Settings -> Shortcuts -> KWin."
+echo "Installed: ${SCRIPTS[*]}"
+if (( ${#enabled_scripts[@]} )); then
+    echo "Running: ${enabled_scripts[*]}"
+fi
 exit "$status"

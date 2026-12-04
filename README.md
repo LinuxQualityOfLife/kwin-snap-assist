@@ -19,6 +19,23 @@ By default, the picker shows the windows on the same screen and virtual desktop,
 
 `Meta+↓` works like on Windows. On a maximized or fullscreen window, it restores the window to its normal size. On a normal window, it minimizes it.
 
+### Meta+Arrow Hold Shortcuts
+
+Tap `Meta+↑` or `Meta+↓` to run the existing KDE shortcut on release. Hold either chord for the configured delay to run its corresponding `Meta+Page Up` or `Meta+Page Down` shortcut once. With KDE's defaults, a tap tiles to the top or bottom and a hold maximizes or minimizes. The original Page Up and Page Down shortcuts still work.
+
+The hold effect works with the Snap Assist picker switched off. To switch off an installed picker, uncheck **Snap Assist** in **System Settings → Window Management → KWin Scripts**. Updates preserve that choice.
+
+The hold effect requires KWin 6.8 or newer on Wayland and is installed separately. On Arch or CachyOS, the installed KWin package provides the KWin headers. Install any missing build dependencies first.
+
+```bash
+sudo pacman -S --needed cmake gcc extra-cmake-modules kcmutils vulkan-headers
+./install.sh --hold-shortcuts
+```
+
+Save your work, then log out and back in once so Plasma can discover the effect. In **System Settings → Desktop Effects**, enable **Meta+Arrow Hold Shortcuts** and use its configure button to set **Hold delay**. The default is 350 ms. Changes to the delay apply to the next key press.
+
+Rebuild the effect with `./install.sh --hold-shortcuts` after updating KWin. To remove the effect by itself, run `./install.sh --uninstall-hold-shortcuts`.
+
 ## Install
 
 You need Plasma 6. Tested on Plasma 6.8 with Wayland.
@@ -63,7 +80,7 @@ You can also switch each script on or off on the same page.
 ./install.sh --uninstall
 ```
 
-This removes both scripts, the settings page and their settings and shortcuts. If you installed with `--windows-shortcuts`, every shortcut it changed goes back to its previous value. Shortcuts you changed yourself afterwards are left alone. Only the cloned repo is left.
+This removes both scripts, the optional hold effect, and their settings. If you installed with `--windows-shortcuts`, every shortcut it changed goes back to its previous value. Shortcuts you changed yourself afterwards are left alone. Only the cloned repo is left.
 
 ## Notes
 
