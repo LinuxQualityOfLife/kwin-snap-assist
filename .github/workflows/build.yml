@@ -1,0 +1,40 @@
+name: Build Snap Assist and Meta-Hold
+on:
+  push:
+    branches: [main, 'ci/**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: arch, image: 'archlinux:base' }
+          - { name: cachyos, image: 'cachyos/cachyos-v3:latest' }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and test against distro KWin
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          mkdir -p out
+          docker run --rm --volume "$PWD:/src:ro" --volume "$PWD/out:/out" "$IMAGE" bash -euc '
+            pacman -Syu --noconfirm --needed gcc cmake ninja kwin kpackage kcmutils extra-cmake-modules vulkan-headers
+            bash /src/ci/build.sh /out
+            pacman -Q kwin qt6-base > /out/build-environment.txt
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kwin-snap-assist-${{ matrix.name }}-x86_64
+          path: out/
+          if-no-files-found: error
